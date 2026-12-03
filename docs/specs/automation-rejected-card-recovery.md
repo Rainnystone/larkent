@@ -44,7 +44,7 @@ Outcome: the rejected-card result now says what to do next (`recovery: new-opera
 
 ## Evidence and validation
 
-- **Test-first.** Six new assertions failed before the change: the hint on the rejected branch, the schema object, the two branches in the skill, the absent wording, the rule stated once, and the docs contract. All pass after it.
+- **Test-first.** Six new tests failed before the change: the hint on the rejected branch, the schema object, the two branches in the skill, the absent wording, the rule stated once, and the docs contract. A seventh new test, that an open result carries no hint, passed before the change by construction. All seven pass after it.
 - **Result shape**, through the operation query with journal-seeded delivery evidence: a rejected delivery reports the hint; a prepared, unsent draft reports none.
 - **Schema**, through `automationSchema` with a synthetic context.
 - **Skill text**, read from the repository like the other skill contract tests: both branches present, the three old sentences absent, the retry rule on exactly one line.
@@ -52,6 +52,9 @@ Outcome: the rejected-card result now says what to do next (`recovery: new-opera
 - **Docs contract**: the glossary entry and the guide sentence cannot be dropped silently.
 - **Incident evidence**, from the owner's host on 2026-12-03: the bridge log shows the rejection at the card create step with code `99991672`; the tool result of the later retry carries the same operation id and the same draft id as the first attempt; the bridge log around that retry holds no card event.
 - **Not verified**: no live model run against the new skill text. The owner's profiles run the previous build until this is deployed. The first real rejection after deployment is the test that matters.
+- **Two-axis review before the pull request** (Standards and Spec, on separate agents). Standards found the skill commit typed `docs` while it carried tests, and two duplications: the `unknown` row of the phrasing table restated the rule paragraph, and the process test pinned the same skill lines as the unit test. The commit is typed `fix` now, the row keeps only its user-facing sentence, and the process test pins the packaged delivery with the row alone. Spec found all nine contract items implemented and no scope creep, and one count in this section that read as six tests instead of seven; fixed here.
+- **Windows CI, run on the owner's host**: hosted CI cannot run, the Actions quota being exhausted. The Windows jobs were run there on the same Node as CI, in a fresh checkout, three shards and the static checks. Everything passed except the two symlink cases the host cannot run. Details are in the plan.
+- **Linux and macOS were not run.** The host has no WSL or Docker.
 
 ## Out of scope
 
