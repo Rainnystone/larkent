@@ -2,7 +2,7 @@ import { automationMutationNeedsConfirmation, readAutomationTasks } from './task
 import { manageAutomationOperation } from './manage-operation';
 import { AUTOMATION_OPERATION_TTL_MS } from './operation-id';
 import type { TurnJournal } from '../bot/turn-journal';
-import { createAutomationOperation, getAutomationOperation, serializeAutomationWrite } from './operation';
+import { AUTOMATION_RECOVERY, createAutomationOperation, getAutomationOperation, serializeAutomationWrite } from './operation';
 import type { DraftConfirmationContext } from './draft-confirmation';
 import { formatZonedDateTime } from './confirm-card';
 import { fireTurnId } from './delivery';
@@ -61,7 +61,7 @@ export function automationSchema(context: AutomationToolContext) {
     limits: { reminderMinIntervalMs: REMINDER_MIN_INTERVAL_MS, agentMinIntervalMs: AGENT_MIN_INTERVAL_MS, maxHorizonMs: ONE_YEAR_MS },
     boundary: 'start-inclusive-end-exclusive', timestampUnit: 'UTC epoch milliseconds',
     confirmation: { create: 'human-card-only', ...Object.fromEntries((['replace', 'delete', 'pause', 'resume'] as const).map(operation => [operation, automationMutationNeedsConfirmation('model', operation) ? 'human-card-only' : 'immediate'])) },
-    operationIds: { submissionTtlMs: AUTOMATION_OPERATION_TTL_MS, scope: 'profile-chat', retention: 'durable', recovery: 'query-original-id-before-retry' },
+    operationIds: { submissionTtlMs: AUTOMATION_OPERATION_TTL_MS, scope: 'profile-chat', retention: 'durable', recovery: AUTOMATION_RECOVERY },
     execution: { scope: 'task', dispatchedCount: 'integer-or-null', unknownCount: 'dispatchedCountLowerBound', history: 'retained-journal-evidence', executedCount: 'successful-runtime-outcome-or-reminder-delivery', failedCount: 'failed-or-interrupted', deliveredCount: 'sent-results-including-failure-notices', executionState: 'queued-running-or-runtime-outcome', lastDelivery: 'independent-outbox-state' },
     lastStatus: { never: 'not-yet-fired', running: 'in-flight', ok: 'last-run-succeeded', failed: 'last-run-failed', missed: 'last-fire-missed' },
     categories: ['ok', 'validation-failed', 'needs-input', 'unavailable', 'unauthorized', 'execution-failed', 'waiting-confirmation', 'applied', 'unknown'],

@@ -10,6 +10,17 @@ import { normalizeAutomationSchedule } from './schedule-input';
 import { DraftSupersessionConflict, type AutomationOperation, type AutomationsStore } from './store';
 import type { AutomationToolContext } from './tools';
 
+/**
+ * What a client does next, by result category. An `unknown` result keeps the
+ * original id. An `execution-failed` result is a definite failure: the
+ * operation is closed and only a new operation can retry. A result carries
+ * `recovery` where the bridge knows the next step without a user decision.
+ */
+export const AUTOMATION_RECOVERY = {
+  unknown: 'query-original-id',
+  'execution-failed': 'new-operation',
+} as const;
+
 const writeTails = new WeakMap<AutomationsStore, Promise<unknown>>();
 export async function serializeAutomationWrite(store: AutomationsStore, submit: () => Promise<ToolResult>): Promise<ToolResult> {
   const previous = writeTails.get(store) ?? Promise.resolve();
@@ -150,7 +161,7 @@ function automationOperationResult(operation: AutomationOperation, context: Auto
     ...base, state: needsEnd ? 'needs-input' : 'waiting-confirmation', applied: false, cardMessageId: draftConfirmationDelivery(draft).messageId,
     ...(needsEnd ? { fields: ['schedule.endAt'] } : {}),
   });
-  if (draftConfirmationDelivery(draft).state === 'rejected') return toolResult('execution-failed', 'card-send-failed', { ...base, state: 'not-applied', applied: false });
+  if (draftConfirmationDelivery(draft).state === 'rejected') return toolResult('execution-failed', 'card-send-failed', { ...base, state: 'not-applied', applied: false, recovery: AUTOMATION_RECOVERY['execution-failed'] });
   return unknownAutomationOperation(current.operationId, 'card-not-sent', base);
 }
 export function validateAutomationOperationId(value: unknown, context: AutomationToolContext): ToolResult | undefined {

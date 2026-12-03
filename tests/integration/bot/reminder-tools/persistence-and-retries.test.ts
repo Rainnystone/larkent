@@ -196,7 +196,7 @@ it.each(['create', 'send'] as const)('preserves a known %s rejection across rest
   else h.channel.sendErrors.send = rejected;
   await h.turn(async call => {
     failed = await call('automation.create', reminder); operationId = failed.data.operationId;
-    expect(failed).toMatchObject({ category: 'execution-failed', code: 'card-send-failed', data: { applied: false, state: 'not-applied' } });
+    expect(failed).toMatchObject({ category: 'execution-failed', code: 'card-send-failed', data: { applied: false, state: 'not-applied', recovery: 'new-operation' } });
     expect(await call('automation.create', { ...reminder, operationId })).toEqual(failed);
   });
   expect(h.channel.sent.some(item => JSON.stringify(item.content).includes('auto.confirm'))).toBe(false);
