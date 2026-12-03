@@ -44,3 +44,11 @@ it('states the retry rule once', async () => {
   expect(lines.filter(line => line.includes('用新的 operationId 重新提交'))).toHaveLength(1);
   expect(lines.filter(line => line.includes('沿用原编号'))).toHaveLength(1);
 });
+
+it('points a retry after a rejected revision at the draft that is still pending', async () => {
+  // Submitting a revision closes the draft it replaced before its card is sent,
+  // so a retry cannot select that closed draft again.
+  const text = await skill();
+  expect(text).not.toContain('带上同一个选择器');
+  expect(text).toMatch(/修订的确认卡被拒后[^\n]*以[^\n]*待确认草稿[^\n]*supersedesOperationId/);
+});

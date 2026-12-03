@@ -32,9 +32,9 @@ Each behaviour is tested at the widest seam that can observe it, and no wider.
 - [x] Find the real cause before touching code: the bridge log shows the rejection at 13:21 and no card event at the 15:10 retry.
 - [x] Write the failing tests for the result, the schema, the skill text and the docs, then implement.
 - [x] Run Standards and Spec reviews on separate agents. Fix what they find.
-- [ ] Answer the automated reviews on the pull request (Codex, Cursor Bugbot, Devin). Fix what they found, each behind a failing test first.
+- [x] Answer the automated reviews on the pull request (Codex, Cursor Bugbot, Devin). Fix what they found, each behind a failing test first.
 - [x] Run typecheck, build and the Windows jobs locally, and record what the host cannot run.
-- [ ] Hosted CI cannot run now: the Actions quota is exhausted. Its result belongs in the PR, not in this file.
+- [x] Hosted CI was unavailable on 2026-11-23 and runs again. Read its result per file before changing anything; the result belongs in the PR, not in this file.
 
 ## Acceptance and rollback
 
@@ -44,21 +44,26 @@ Rollback is a revert. No stored data changes and no migration are involved.
 
 ## Local verification on the owner's host
 
-Hosted CI cannot run: the Actions quota is exhausted. The Windows jobs of `ci.yml` were run on this host instead, with what could be kept the same: Node v20.20.2, a detached checkout, a from-scratch install, the same commands in the same order, three workers and the weighted scheduler. What could not: four vCPUs and the hosted image. The run covered `8e8369ef`, the last commit that changes code. The commit after it only records this run and the review round in documents.
+Hosted CI had been unavailable since 2026-11-23, the Actions quota being exhausted, so the Windows jobs of `ci.yml` were run on this host instead, with what could be kept the same: Node v20.20.2, a detached checkout, a from-scratch install, the same commands in the same order, three workers and the weighted scheduler. What could not: four vCPUs and the hosted image. The run covered `8e8369ef`, the last commit of the first round. Hosted CI runs again since 2026-12-03; its results are on the pull request.
 
 - Static checks pass: install, web build, typecheck, CLI build.
 - Shard 1/3: 1101 passed, 17 skipped, 2 failed. Shard 2/3: 1444 passed, 10 skipped. Shard 3/3: 1595 passed, 13 skipped. No test timed out, and no helper process was left behind.
 - The opt-in real-script smoke passes on the same checkout.
 - The shards ran two at a time, the heavy ones first, then the third alone. All three at once overloaded this host on an earlier change.
 - The 2 failures are the two symlink cases in the plugin catalog suite. They fail with `EPERM` because the host cannot create symlinks. They do not touch this change. They were not skipped or worked around; a host that can create symlinks still needs them red when they break. `pnpm ci:local` cannot pass here for that reason.
-- Linux and macOS were not run. The host has no WSL or Docker.
+- Linux and macOS were not run on this host. It has no WSL or Docker. Hosted CI runs both on the pull request.
 
 ## Review before the pull request
 
 Standards and Spec were reviewed on separate agents.
 
 - **Standards** found the skill commit typed `docs` while it carried tests. It is typed `fix` now. It also found two duplications, both taken: the `unknown` row of the phrasing table restated the rule paragraph, and the process test pinned the same skill lines as the unit test. The row keeps its user-facing sentence, and the process test pins the packaged delivery with the row alone.
-- **Spec** found all nine contract items implemented and no scope creep. It found one count in the spec that read as six tests instead of seven; the wording is corrected there.
+- **Spec** found all nine contract items of the first round implemented and no scope creep. It found one count in the spec that read as six tests instead of seven; the wording is corrected there.
+
+## Automated reviews on the pull request
+
+- **Devin** found that the skill told an agent to retry a rejected revision with the selector of the draft it had already replaced. That draft was closed when the revision was submitted, card or no card, so the retry reached selector validation again and failed with `draft-supersession-conflict` without a card. The first edit of that line had turned "do not omit the selector" into "retry with the same selector". The skill now says to re-query, retry with a new operation that selects the draft still pending, and omit the selector when none is. An end-to-end test pins the conflict and the successful retry.
+- **Codex** and **Cursor Bugbot** reported nothing on the first round.
 
 ## Known limits and next steps
 

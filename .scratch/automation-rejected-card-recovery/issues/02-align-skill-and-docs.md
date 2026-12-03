@@ -9,6 +9,7 @@
 - [x] The skill states the retry rule once, by result category, in positive terms, right after the creation paragraph.
 - [x] The blanket sentences are gone: every retry keeps the original id, and the unscoped ban on resubmitting or rebuilding under a new id. The one ban that remains is scoped to `unknown`.
 - [x] The supersession section points at the single rule instead of restating a different one.
+- [x] A retry of a rejected revision selects the rejected revision, not the draft it replaced. The operations guide says the same, and an end-to-end test pins the conflict and the successful retry.
 - [x] The `unknown` row of the phrasing table keeps only its user-facing sentence, so each half of the rule is stated once.
 - [x] The `execution-failed` row of the phrasing table names the cause and says a retry is possible once it is addressed.
 - [x] `CONTEXT.md` defines **definite failure**, and the automation operation entry points at it.

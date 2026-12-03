@@ -41,20 +41,23 @@ Outcome: the rejected-card result now says what to do next (`recovery: new-opera
 7. The phrasing table of the skill tells the agent to name the cause and to say that a retry is possible once it is addressed.
 8. `CONTEXT.md` defines **definite failure**, and the automation operation entry points at it.
 9. No stored data changes. No migration. Nothing to undo on a profile.
+10. A retry of a rejected revision selects the rejected revision. Submitting a revision closes the draft it replaced before its card is sent, so that draft is not a target again: a new operation that selects it fails with `draft-supersession-conflict` and sends nothing. The skill says so, and its supersession section no longer tells an agent to retry with the same selector.
 
 ## Evidence and validation
 
 - **Test-first.** Six new tests failed before the change: the hint on the rejected branch, the schema object, the two branches in the skill, the absent wording, the rule stated once, and the docs contract. A seventh new test, that an open result carries no hint, passed before the change by construction. All seven pass after it.
+- **Second round, one finding, two tests.** The new skill-text test failed against the text it replaced. The new end-to-end test pins bridge behaviour that already existed and changed nothing in the bridge, so it passed on its first run.
 - **Result shape**, through the operation query with journal-seeded delivery evidence: a rejected delivery reports the hint; a prepared, unsent draft reports none.
 - **Schema**, through `automationSchema` with a synthetic context.
 - **Skill text**, read from the repository like the other skill contract tests: both branches present, the three old sentences absent, the retry rule on exactly one line.
-- **End to end**, through the reminder-tools harness with a synthetic card rejection at both boundaries, before and after a restart: the existing test that preserves a known rejection and lets a new operation retry now also expects the hint.
+- **End to end**, through the reminder-tools harness with a synthetic card rejection at both boundaries, before and after a restart: the existing test that preserves a known rejection and lets a new operation retry now also expects the hint. A second test revises a pending draft, rejects the revision's card, and retries: a new operation that selects the superseded original conflicts, and one that selects the rejected revision reaches `waiting-confirmation` with one draft and one new card.
 - **Docs contract**: the glossary entry and the guide sentence cannot be dropped silently.
 - **Incident evidence**, from the owner's host on 2026-12-03: the bridge log shows the rejection at the card create step with code `99991672`; the tool result of the later retry carries the same operation id and the same draft id as the first attempt; the bridge log around that retry holds no card event.
 - **Not verified**: no live model run against the new skill text. The owner's profiles run the previous build until this is deployed. The first real rejection after deployment is the test that matters.
-- **Two-axis review before the pull request** (Standards and Spec, on separate agents). Standards found the skill commit typed `docs` while it carried tests, and two duplications: the `unknown` row of the phrasing table restated the rule paragraph, and the process test pinned the same skill lines as the unit test. The commit is typed `fix` now, the row keeps only its user-facing sentence, and the process test pins the packaged delivery with the row alone. Spec found all nine contract items implemented and no scope creep, and one count in this section that read as six tests instead of seven; fixed here.
-- **Windows CI, run on the owner's host**: hosted CI cannot run, the Actions quota being exhausted. The Windows jobs were run there on the same Node as CI, in a fresh checkout, three shards and the static checks. Everything passed except the two symlink cases the host cannot run. Details are in the plan.
-- **Linux and macOS were not run.** The host has no WSL or Docker.
+- **Two-axis review before the pull request** (Standards and Spec, on separate agents). Standards found the skill commit typed `docs` while it carried tests, and two duplications: the `unknown` row of the phrasing table restated the rule paragraph, and the process test pinned the same skill lines as the unit test. The commit is typed `fix` now, the row keeps only its user-facing sentence, and the process test pins the packaged delivery with the row alone. Spec found all nine contract items of the first round implemented and no scope creep, and one count in this section that read as six tests instead of seven; fixed here.
+- **Automated reviews on the pull request** (Codex, Cursor Bugbot, Devin). Devin found that the skill told an agent to retry a rejected revision with the selector of the draft it had already replaced. That draft is closed, so the retry conflicts and sends no card. The skill now points that retry at the rejected revision, and an end-to-end test pins both the conflict and the successful retry. Codex and Cursor reported nothing.
+- **Windows jobs on the owner's host**, as a local stand-in while hosted CI was unavailable: the same Node as CI, a fresh checkout, three shards and the static checks, on `8e8369ef`. Everything passed except the two symlink cases the host cannot run. Details are in the plan.
+- **Hosted CI** runs on the pull request. Its result, file by file, is recorded there.
 
 ## Out of scope
 
