@@ -47,6 +47,34 @@ it('still reports a rejected card send as not-applied', async () => {
   });
 });
 
+it('tells the client that a retry after a rejected card send is a new operation', async () => {
+  const { context, operationId } = await fixture();
+  const draft = context.store!.listDrafts()[0]!;
+  await seedDraftDelivery(context.store!, draft.draftId, {
+    state: 'rejected',
+    deliveryId: 'cd'.repeat(16),
+    card: { synthetic: true },
+  });
+  expect(await getAutomationOperation(operationId, context)).toMatchObject({
+    category: 'execution-failed',
+    code: 'card-send-failed',
+    data: { recovery: 'new-operation' },
+  });
+});
+
+it('adds no recovery hint while the operation is still open', async () => {
+  const { context, operationId } = await fixture();
+  const draft = context.store!.listDrafts()[0]!;
+  await seedDraftDelivery(context.store!, draft.draftId, {
+    state: 'prepared',
+    deliveryId: 'ab'.repeat(16),
+    card: { synthetic: true },
+  });
+  const pending = await getAutomationOperation(operationId, context);
+  expect(pending).toMatchObject({ category: 'unknown', code: 'card-not-sent' });
+  expect(pending.data).not.toHaveProperty('recovery');
+});
+
 async function fixture(): Promise<{ context: AutomationToolContext; operationId: string }> {
   const dir = await mkdtemp(join(tmpdir(), 'operation-result-'));
   dirs.push(dir);

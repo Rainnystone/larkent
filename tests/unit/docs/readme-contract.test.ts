@@ -210,6 +210,18 @@ describe('README runtime contract', () => {
     expect(context).toContain('**keep-awake**');
     expect(context).toContain('**holder**');
   });
+
+  // CONTEXT.md asks for every new word in the same change; this keeps that ask honest for definite failure.
+  it('defines definite failure and sends a retry after it to a new operation', async () => {
+    const [operations, context] = await Promise.all([
+      readFile(new URL('../../../docs/operations.md', import.meta.url), 'utf8'),
+      readFile(new URL('../../../CONTEXT.md', import.meta.url), 'utf8'),
+    ]);
+
+    expect(context).toContain('**definite failure**');
+    expect(operations).toContain('`recovery: new-operation`');
+    expect(operations).toMatch(/known rejected send reports not-applied[^\n]*new operation/);
+  });
 });
 
 async function readDocs(): Promise<string> {

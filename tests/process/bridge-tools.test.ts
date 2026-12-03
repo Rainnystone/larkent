@@ -82,7 +82,7 @@ it('delivers user-language result guidance through packaged plugins.read', async
     '| `needs-input` | 还需要补充信息；用日常语言问清缺少的内容，例如「要提醒到哪一天？」',
     '| `validation-failed` | 说明具体问题并按原意修正，例如「这个时间不可用，请提供未来的时间。」',
     '| `unknown` | 暂时无法确认这次操作是否生效，我先查询原操作的结果。',
-    '| `execution-failed` | 这次操作未能完成；说明实际失败原因。',
+    '| `execution-failed` | 这次操作未能完成；说明实际失败原因，以及原因排除后可以重来。',
     '普通回复不输出 JSON 字段名、状态代码或 true/false 等布尔值。',
     '仅在排查问题需要时简短提及 operationId，例如「操作编号末 6 位：a1b2c3」',
     '确认卡是创建、替换和删除的唯一确认入口',

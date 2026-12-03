@@ -196,7 +196,7 @@ it.each(['create', 'send'] as const)('preserves a known %s rejection across rest
   else h.channel.sendErrors.send = rejected;
   await h.turn(async call => {
     failed = await call('automation.create', reminder); operationId = failed.data.operationId;
-    expect(failed).toMatchObject({ category: 'execution-failed', code: 'card-send-failed', data: { applied: false, state: 'not-applied' } });
+    expect(failed).toMatchObject({ category: 'execution-failed', code: 'card-send-failed', data: { applied: false, state: 'not-applied', recovery: 'new-operation' } });
     expect(await call('automation.create', { ...reminder, operationId })).toEqual(failed);
   });
   expect(h.channel.sent.some(item => JSON.stringify(item.content).includes('auto.confirm'))).toBe(false);
@@ -207,6 +207,29 @@ it.each(['create', 'send'] as const)('preserves a known %s rejection across rest
     expect(retried).toMatchObject({ category: 'waiting-confirmation' }); expect(retried.data.operationId).not.toBe(operationId);
   });
   expect(h.channel.sent.filter(item => JSON.stringify(item.content).includes('auto.confirm'))).toHaveLength(1);
+}, 30000);
+
+it('retries a rejected revision as a new operation on the rejected revision, not on the draft it superseded', async () => {
+  const h = await harness(); let originalId = ''; let revisionId = '';
+  const revised = { ...reminder, taskText: 'Synthetic revised body' };
+  const rejected = Object.assign(new Error('synthetic API rejection'), { response: { status: 400, data: { code: 200001, msg: 'synthetic rejection' } } });
+  await h.turn(async call => { originalId = (await call('automation.create', reminder)).data.operationId; });
+  h.channel.cardErrors.create = rejected;
+  await h.turn(async call => {
+    const result = await call('automation.create', { ...revised, supersedesOperationId: originalId });
+    expect(result).toMatchObject({ category: 'execution-failed', code: 'card-send-failed', data: { applied: false, recovery: 'new-operation' } });
+    revisionId = result.data.operationId;
+    // Submitting the revision already closed the draft it replaced, card or no card.
+    expect(await call('automation.operation.get', { operationId: originalId })).toMatchObject({ category: 'execution-failed', code: 'draft-superseded', data: { applied: false } });
+  });
+  await h.turn(async call => {
+    expect(await call('automation.create', { ...revised, supersedesOperationId: originalId })).toMatchObject({ category: 'validation-failed', code: 'draft-supersession-conflict' });
+    const retried = await call('automation.create', { ...revised, supersedesOperationId: revisionId });
+    expect(retried).toMatchObject({ category: 'waiting-confirmation', data: { applied: false } });
+    expect(retried.data.supersedesOperationId).toBe(revisionId);
+    expect(h.store.listDrafts()).toHaveLength(1);
+    expect(h.channel.sent.filter(item => JSON.stringify(item.content).includes('auto.confirm'))).toHaveLength(2);
+  });
 }, 30000);
 
 it('upgrades an existing v1 manual draft and completes its original confirmation card', async () => {
