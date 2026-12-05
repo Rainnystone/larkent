@@ -1,10 +1,10 @@
 # Larkent: Agent for lark
 
-把你的 coding agent 接入飞书 / Lark。通过私聊或群聊，使用运行在自己电脑或服务器上的 Claude Code、Codex CLI、Kimi Code、Grok Build、Cursor CLI、Antigravity CLI 和 Devin CLI。
+把你的 coding agent 接入飞书 / Lark。通过私聊或群聊，使用运行在自己电脑或服务器上的 Claude Code、Codex CLI、Kimi Code、Grok Build、Cursor CLI、Antigravity CLI、Devin CLI 和 MiniMax Code。
 
 Larkent 源自 [zarazhangrui/lark-coding-agent-bridge](https://github.com/zarazhangrui/lark-coding-agent-bridge)——一个把飞书 / Lark 连接到 Claude Code 和 Codex 的桥接工具。上游项目提供了最初的想法和可用的基础：在聊天里和 bot 对话、每个会话独立延续、回复在 agent 工作时持续更新，以及在本机用自己的账号运行。
 
-Larkent 保留这些体验，并扩展到更多 agent。主要区别在于，七种 CLI 现在共用同一套基础，所以无论选择哪个 agent，会话、命令以及重启或断线后的恢复都表现一致。每个 bot 仍拥有独立的 profile，单独保存凭据、会话和定时任务。Larkent 还内置定时提醒与 agent 任务、各 CLI 都能使用的 skill，以及用于管理 profile 的本地 Web 控制台。
+Larkent 保留这些体验，并扩展到更多 agent。主要区别在于，八种 CLI 现在共用同一套基础，所以无论选择哪个 agent，会话、命令以及重启或断线后的恢复都表现一致。每个 bot 仍拥有独立的 profile，单独保存凭据、会话和定时任务。Larkent 还内置定时提醒与 agent 任务、各 CLI 都能使用的 skill，以及用于管理 profile 的本地 Web 控制台。
 
 [English](README.md) | **简体中文**
 
@@ -28,8 +28,9 @@ Larkent 保留这些体验，并扩展到更多 agent。主要区别在于，七
 | Cursor CLI | `cursor` | `cursor-agent` 或 Cursor 的 `agent` |
 | Antigravity CLI | `antigravity` | `agy` |
 | Devin CLI | `devin` | `devin` |
+| MiniMax Code | `minimax-code` | `mcode` |
 
-七种 CLI 遵循相同的运行契约。各自的参数、图片处理和原生历史能力由对应适配器负责；创建 profile 时明确选择 agent。
+八种 CLI 遵循相同的运行契约。各自的参数、图片处理和原生历史能力由对应适配器负责；创建 profile 时明确选择 agent。
 
 ## 环境要求
 

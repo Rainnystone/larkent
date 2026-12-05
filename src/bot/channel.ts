@@ -1504,7 +1504,11 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
       resource: r,
     })),
   );
-  const attachments = await media.resolve(resourceItems, controls.profileConfig.attachments);
+  const nativeImageCap = descriptorFor(controls.profileConfig.agentKind).maxImageAttachments;
+  const attachments = await media.resolve(resourceItems, {
+    ...controls.profileConfig.attachments,
+    ...(nativeImageCap !== undefined ? { maxImageCount: nativeImageCap } : {}),
+  });
   if (attachments.length > 0) {
     log.info('media', 'resolved', { count: attachments.length });
     for (const attachment of attachments) {

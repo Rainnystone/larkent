@@ -5,7 +5,7 @@
  *   pnpm exec tsx tests/helpers/capture-transcripts.ts <kind> <scenario> [outDir]
  *   pnpm exec tsx tests/helpers/capture-transcripts.ts --all [outDir]
  *
- * kind: claude | codex | kimi | grok | cursor | antigravity | devin
+ * kind: claude | codex | kimi | grok | cursor | antigravity | devin | minimax-code
  * scenario: answer-only | narration-tool-answer | two-tools | long-tool |
  *           stop-mid-answer | error-unknown-model
  *
@@ -39,6 +39,7 @@ import { buildKimiArgs } from '../../src/agent/kimi/argv';
 import { buildGrokArgs } from '../../src/agent/grok/argv';
 import { buildCursorArgs } from '../../src/agent/cursor/argv';
 import { buildAntigravityArgs } from '../../src/agent/antigravity/argv';
+import { buildMinimaxCodeArgs } from '../../src/agent/minimax-code/argv';
 import { wrapParsedTranslator, type JsonlTranslator } from '../../src/agent/runner/jsonl-cli-runner';
 import { ClaudeStreamTranslator } from '../../src/agent/claude/stream-json';
 import { CodexJsonlTranslator } from '../../src/agent/codex/jsonl';
@@ -46,14 +47,15 @@ import { KimiJsonlTranslator } from '../../src/agent/kimi/jsonl';
 import { GrokJsonlTranslator } from '../../src/agent/grok/jsonl';
 import { CursorJsonlTranslator } from '../../src/agent/cursor/jsonl';
 import { AntigravityJsonlTranslator } from '../../src/agent/antigravity/jsonl';
+import { MinimaxCodeJsonlTranslator } from '../../src/agent/minimax-code/jsonl';
 import { DevinAdapter } from '../../src/agent/devin/adapter';
 import { DevinTranscriptTranslator } from '../../src/agent/devin/transcript';
 import type { AgentEvent } from '../../src/agent/types';
 
-type Kind = 'claude' | 'codex' | 'kimi' | 'grok' | 'cursor' | 'antigravity' | 'devin';
+type Kind = 'claude' | 'codex' | 'kimi' | 'grok' | 'cursor' | 'antigravity' | 'devin' | 'minimax-code';
 type Scenario = 'answer-only' | 'narration-tool-answer' | 'two-tools' | 'long-tool' | 'stop-mid-answer' | 'error-unknown-model';
 
-const KINDS: Kind[] = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin'];
+const KINDS: Kind[] = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code'];
 const SCENARIOS: Scenario[] = ['answer-only', 'narration-tool-answer', 'two-tools', 'long-tool', 'stop-mid-answer', 'error-unknown-model'];
 const BAD_MODEL = 'lark-nonexistent-model-0';
 const STOP_GRACE_MS = 5000;
@@ -61,7 +63,7 @@ const FIRST_TEXT_STOP_DELAY_MS = 800;
 
 const BINARY: Record<Kind, string> = {
   claude: 'claude', codex: 'codex', kimi: 'kimi', grok: 'grok',
-  cursor: 'cursor-agent', antigravity: 'agy', devin: 'devin',
+  cursor: 'cursor-agent', antigravity: 'agy', devin: 'devin', 'minimax-code': 'mcode',
 };
 
 const PROMPTS: Record<Scenario, string> = {
@@ -140,6 +142,16 @@ function buildSpec(kind: Exclude<Kind, 'devin'>, cwd: string, prompt: string, mo
       const argv = buildAntigravityArgs({ prompt: prefixed, ...(model ? { model } : {}) });
       return { argv, env: baseEnv(), command: maskCommand(b, argv, [[prefixed, '<PROMPT>']]) };
     }
+    case 'minimax-code': {
+      const systemPrompt = buildBridgeSystemPrompt(undefined, 'default');
+      const argv = buildMinimaxCodeArgs({ cwd, systemPrompt, permission: 'full', ...(model ? { model } : {}) });
+      return {
+        argv,
+        stdin: prompt,
+        env: baseEnv(),
+        command: maskCommand(b, argv, [[cwd, '<CWD>'], [systemPrompt, '<SYSTEM_PROMPT>']]),
+      };
+    }
   }
 }
 
@@ -151,6 +163,7 @@ function newTranslator(kind: Exclude<Kind, 'devin'>): JsonlTranslator {
     case 'grok': return wrapParsedTranslator(new GrokJsonlTranslator(), 'grok');
     case 'cursor': return wrapParsedTranslator(new CursorJsonlTranslator(), 'cursor');
     case 'antigravity': return wrapParsedTranslator(new AntigravityJsonlTranslator(), 'agy');
+    case 'minimax-code': return wrapParsedTranslator(new MinimaxCodeJsonlTranslator(), 'mcode');
   }
 }
 

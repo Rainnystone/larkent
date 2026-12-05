@@ -5,7 +5,8 @@ import { GrokJsonlTranslator } from '../../../src/agent/grok/jsonl';
 import type { AgentEvent, AgentRun } from '../../../src/agent/types';
 import type { RunHandle } from '../../../src/bot/active-runs';
 import { AWAKE_TICK_MS, createIdleWatchdog, noteWatchdogActivity, TOOL_IDLE_PAUSE_CAP_MS } from '../../../src/bot/idle-watchdog';
-import { replay, replayKinds, transcriptCase, type ReplayKind } from '../../helpers/transcript-replay';
+import { MinimaxCodeJsonlTranslator } from '../../../src/agent/minimax-code/jsonl';
+import { replay, toolCaptureKinds, transcriptCase, type ReplayKind } from '../../helpers/transcript-replay';
 
 const IDLE_MS = 15 * 60_000;
 const TICK_MS = AWAKE_TICK_MS;
@@ -16,8 +17,10 @@ const TICK_MS = AWAKE_TICK_MS;
  * cursor-agent 2026.10.22-27dcf5f, devin 3000.11.228. Codex items are
  * command_execution only. Devin first tool_call already carries rawInput.
  * Recapture was not possible in the 06 rework VM (every CLI missing from PATH).
+ * MiniMax Code is not in this list: its authorized probe scope forbade
+ * tool-calling prompts, so it has no real long-tool capture (see `toolCaptureKinds`).
  */
-const LONG_TOOL_KINDS: readonly ReplayKind[] = replayKinds;
+const LONG_TOOL_KINDS: readonly ReplayKind[] = toolCaptureKinds;
 
 describe('parametrized adapter tool grace from real captures', () => {
   it.each(LONG_TOOL_KINDS)(
@@ -55,6 +58,54 @@ describe('parametrized adapter tool grace from real captures', () => {
       watchdog.dispose();
     },
   );
+});
+
+describe('minimax-code tool grace without a real long-tool capture', () => {
+  // Characterized from mcode 0.8.3's own stream-projector item shape, not from
+  // a D03a capture: this kind has no real tool transcript.
+  const events = (): AgentEvent[] => {
+    const translator = new MinimaxCodeJsonlTranslator();
+    const toolCall = { id: 'tool-1', name: 'bash', input: { command: 'sleep 45 && echo done' } };
+    return [
+      ...translator.translate({
+        type: 'item.started',
+        item: { id: 'msg-1:tool:0', type: 'tool_call', toolCall: { ...toolCall, status: 'started' } },
+      }),
+      ...translator.translate({
+        type: 'item.completed',
+        item: { id: 'msg-1:tool:0', type: 'tool_call', toolCall: { ...toolCall, status: 'finished', output: 'done' } },
+      }),
+    ];
+  };
+
+  it('stays alive at 16 awake minutes and stops after the 60-minute cap', () => {
+    const started = firstToolUse(events(), 'minimax-code');
+    const clock = createFakeClock();
+    const { handle, watchdog } = startWatch(clock);
+    watchdog.noteDelivered(started);
+    clock.elapse(16 * 60_000);
+    expect(handle.interrupted, 'minimax-code died before 16m').toBe(false);
+    clock.elapse(TOOL_IDLE_PAUSE_CAP_MS - 16 * 60_000 - TICK_MS);
+    expect(handle.interrupted, 'minimax-code died before 61m').toBe(false);
+    clock.elapse(TICK_MS + 1);
+    expect(handle.stopRequest).toMatchObject({ type: 'bridge-idle-watchdog' });
+    watchdog.dispose();
+  });
+
+  it('matching tool completion returns to ordinary 15-minute idle', () => {
+    const all = events();
+    const started = firstToolUse(all, 'minimax-code');
+    const finished = matchingResult(all, started.id, 'minimax-code');
+    const clock = createFakeClock();
+    const { handle, watchdog } = startWatch(clock);
+    watchdog.noteDelivered(started);
+    watchdog.noteDelivered(finished);
+    clock.elapse(IDLE_MS - TICK_MS);
+    expect(handle.interrupted, 'minimax-code died before ordinary idle').toBe(false);
+    clock.elapse(TICK_MS + 1);
+    expect(handle.stopRequest).toMatchObject({ type: 'bridge-idle-watchdog' });
+    watchdog.dispose();
+  });
 });
 
 describe('heartbeat-only adapter liveness never extends tool grace', () => {
