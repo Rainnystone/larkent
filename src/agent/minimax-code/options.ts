@@ -131,6 +131,10 @@ export const minimaxCodeAgentOptionsSchema: AgentOptionsSchema = {
  * agent options keeps the same policy fingerprint as every other non-Codex
  * kind. `ptc: false` is the adapter default and therefore also contributes
  * nothing.
+ *
+ * `effort`, `maxSteps` and `timeout` are deliberately excluded: mcode only
+ * requires a resumed session to keep its `--prompt-mode`, and the other three
+ * are per-run knobs that do not decide whether a stored session may resume.
  */
 export function minimaxCodePolicyInputs(options: unknown): Record<string, unknown> {
   const parsed = parseMinimaxCodeAgentOptions(options, false);

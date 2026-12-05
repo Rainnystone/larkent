@@ -130,8 +130,22 @@ export class MinimaxCodeAdapter implements AgentAdapter {
   }
 
   private assertRunnable(options: MinimaxCodeRunOptions): void {
-    if (options.unsupported) {
-      throw new Error(MINIMAX_CODE_UNSUPPORTED_ACCESS_MESSAGE);
-    }
+    if (!options.unsupported) return;
+    // A bare Error would reach the operator as an unclassified failure; a
+    // diagnostic keeps the reason identifiable in logs and in the CLI.
+    throw new SpawnFailed(
+      MINIMAX_CODE_UNSUPPORTED_ACCESS_MESSAGE,
+      undefined,
+      'agent-access-unsupported',
+      {
+        code: 'agent-access-unsupported',
+        agentId: 'minimax-code',
+        agentName: 'MiniMax Code',
+        command: this.binary,
+        field: 'permissions.defaultAccess',
+        expected: 'workspace | full',
+        actual: 'read-only',
+      },
+    );
   }
 }

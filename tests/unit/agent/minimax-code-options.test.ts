@@ -154,6 +154,25 @@ describe('MinimaxCodeAdapter access refusal', () => {
     })).rejects.toThrow(/read-only/);
   });
 
+  it('refuses with an identifiable diagnostic instead of a bare error', async () => {
+    const adapter = new MinimaxCodeAdapter({ binary: '/nonexistent/mcode' });
+    await expect(adapter.prepareRun({
+      runId: 'run-1',
+      prompt: 'hello',
+      cwd: '/workspace',
+      agentOptions: readOnly,
+    })).rejects.toMatchObject({
+      code: 'agent-access-unsupported',
+      diagnostic: {
+        code: 'agent-access-unsupported',
+        agentId: 'minimax-code',
+        agentName: 'MiniMax Code',
+        field: 'permissions.defaultAccess',
+        actual: 'read-only',
+      },
+    });
+  });
+
   it('refuses a read-only run in run() as well', () => {
     const adapter = new MinimaxCodeAdapter({ binary: '/nonexistent/mcode' });
     expect(() => adapter.run({

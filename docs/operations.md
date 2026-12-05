@@ -110,6 +110,8 @@ MiniMax Code runs through `mcode exec --output-format stream-json`. The prompt a
 
 Headless mcode has no read-only or workspace-write tier: `--permission` accepts `smart`, `full` and `off`, and `smart` fails the whole turn when an operation needs confirmation. `workspace` and `full` therefore both run `--permission full`, and `read-only` **fails closed** — the adapter refuses the run before spawning instead of silently granting full access. Programmatic Tool Calling stays off by default (`--no-ptc`) so real shell commands remain visible to the policy guard, the message-send deduplication and the idle watchdog; `agent.options.ptc: true` opts back in. `agent.options` accepts `permission`, `ptc`, `promptMode`, `effort`, `maxSteps` and `timeout`; `promptMode` is part of the resume policy fingerprint because a resumed session must keep the mode it was created with.
 
+The bridge system prompt is passed inline as `--append-system-prompt`, so it is visible in `ps` for the life of the run; only the user's prompt stays off argv (it travels on stdin). mcode also accepts `--append-system-prompt-file`, which would move that text into a temporary file at the cost of a temp-file lifecycle.
+
 Tool-event shapes come from mcode's stream projector plus unit tests and synthetic boundaries; the tool-free real probes do not establish them. Native tool loops, real permission enforcement and real Feishu acceptance for this row remain operator-pending.
 
 ### Devin ACP execution
