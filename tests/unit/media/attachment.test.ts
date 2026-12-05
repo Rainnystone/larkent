@@ -81,6 +81,25 @@ describe('attachment policy normalization', () => {
     ]);
   });
 
+  it('rejects images beyond the native per-run image cap without blocking files', () => {
+    const out = normalizeAttachments(
+      [
+        candidate({ hash: '1' }),
+        candidate({ hash: '2' }),
+        candidate({ hash: '3' }),
+        candidate({ kind: 'file', mime: 'text/plain', hash: '4' }),
+      ],
+      { maxImageCount: 2 },
+    );
+
+    expect(out.map((item) => [item.kind, item.decision, item.rejectionReason ?? ''])).toEqual([
+      ['image', 'accepted', ''],
+      ['image', 'accepted', ''],
+      ['image', 'rejected', 'too-many-images'],
+      ['file', 'accepted', ''],
+    ]);
+  });
+
   it('uses MIME-derived safe extensions and never original names', () => {
     expect(safeExtensionForMime('image/jpeg')).toBe('jpg');
     expect(safeExtensionForMime('image/png')).toBe('png');

@@ -42,7 +42,11 @@ export const minimaxCodeMetadata = defineMetadata({
   // offers "follow the CLI default".
   models: [FOLLOW_DEFAULT],
   replyMode: 'final-answer',
-  resume: { flag: '--session', label: 'session' },
+  // mcode refuses to resume a session whose saved prompt snapshot was created
+  // in another mode ("The saved Task Prompt does not match --prompt-mode. Start
+  // a new Session for this benchmark."), so a resumed run must come from a
+  // policy-fingerprinted catalog entry.
+  resume: { flag: '--session', label: 'session', requiresPolicyMatch: true },
   sessionKind: 'minimax-code-session',
   promptInjection: 'append-system-prompt',
   supportsNativeHistory: false,

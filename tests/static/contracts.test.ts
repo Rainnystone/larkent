@@ -25,6 +25,8 @@ describe('static architecture contracts', () => {
     const descriptors = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code'].map(kind => descriptorFor(requireAgentKind(kind)));
     expect(descriptors.map(d => d.acceptsImagePaths)).toEqual([false, true, false, false, false, false, false, true]);
     expect(descriptors.map(d => d.acceptsRawResumeHandle)).toEqual([true, false, true, true, true, true, true, true]);
+    expect(descriptors.map(d => d.resume.requiresPolicyMatch ?? false)).toEqual([false, false, false, false, false, false, false, true]);
+    expect(descriptors.map(d => d.maxImageAttachments)).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined, 20]);
   });
 
   it('routes factories and detection through descriptors without reverse adapter imports', () => {

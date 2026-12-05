@@ -183,6 +183,11 @@ describe('MinimaxCodeAdapter access refusal', () => {
     })).toThrow(/read-only/);
   });
 
+  it('caps --file attachments at the mcode limit', () => {
+    // mcode 0.8.3 rejects the 21st --file: "You can attach up to 20 files."
+    expect(MAX_MINIMAX_CODE_FILES).toBe(20);
+  });
+
   it('refuses more attachments than mcode exec accepts', () => {
     const adapter = new MinimaxCodeAdapter({ binary: '/nonexistent/mcode' });
     const images = Array.from({ length: MAX_MINIMAX_CODE_FILES + 1 }, (_, index) => `/tmp/image-${index}.png`);

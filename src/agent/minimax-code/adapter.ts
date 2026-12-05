@@ -115,6 +115,9 @@ export class MinimaxCodeAdapter implements AgentAdapter {
       missingTerminalOnSuccess: 'mcode exited before an exec.completed event',
       logFields: {
         hasSession: Boolean(opts.resumeHandle),
+        // The policy access level cannot be enforced headlessly, so record the
+        // permission the process actually runs with.
+        permission: resolveMinimaxCodePermission(options),
         promptChars: opts.prompt.length,
         files: files.length,
         model: opts.model,

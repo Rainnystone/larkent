@@ -274,6 +274,44 @@ describe('MinimaxCodeJsonlTranslator', () => {
     ]);
   });
 
+  it('keeps one call when a later tool update drops the name or adds an id', () => {
+    const events = visible(run([
+      envelope('session.started'),
+      itemStarted({
+        id: 'm1:tool:0',
+        type: 'tool_call',
+        toolCall: { name: 'bash', status: 1, input: { command: 'sleep 1' } },
+      }),
+      itemUpdated({ id: 'm1:tool:0', type: 'tool_call', toolCall: { id: 'call_1', status: 'running' } }),
+      itemCompleted({
+        id: 'm1:tool:0',
+        type: 'tool_call',
+        toolCall: { id: 'call_1', status: 2, output: { stdout: 'done' } },
+      }),
+      execCompleted({ status: 'succeeded', output: 'ok' }),
+    ]));
+
+    expect(events.filter((event) => event.type === 'tool_use')).toEqual([
+      { type: 'tool_use', id: 'm1:tool:0', name: 'bash', input: { command: 'sleep 1' } },
+    ]);
+    expect(events.filter((event) => event.type === 'tool_result')).toEqual([
+      { type: 'tool_result', id: 'm1:tool:0', output: '{"stdout":"done"}', isError: false },
+    ]);
+  });
+
+  it('does not repeat a finished reasoning item that diverges from its deltas', () => {
+    const events = visible(run([
+      envelope('session.started'),
+      itemStarted({ id: 'm1:reasoning', type: 'reasoning', contentDelta: 'stale thinking' }),
+      itemCompleted({ id: 'm1:reasoning', type: 'reasoning', content: 'edited thinking' }),
+      execCompleted({ status: 'succeeded', output: 'ok' }),
+    ]));
+
+    expect(events.filter((event) => event.type === 'thinking')).toEqual([
+      { type: 'thinking', delta: 'stale thinking' },
+    ]);
+  });
+
   it('maps reasoning items to thinking deltas and completes the suffix', () => {
     const events = visible(run([
       envelope('session.started'),

@@ -1,7 +1,11 @@
 import type { MinimaxCodePermission, MinimaxCodePromptMode } from './options';
 
-/** `mcode exec --file` accepts at most ten attachments per run. */
-export const MAX_MINIMAX_CODE_FILES = 10;
+/**
+ * `mcode exec --file` accepts at most 20 attachments per run and 100 MB in
+ * total; the 21st file fails the whole invocation with "You can attach up to
+ * 20 files." (verified against mcode 0.8.3).
+ */
+export const MAX_MINIMAX_CODE_FILES = 20;
 
 export interface BuildMinimaxCodeArgsInput {
   cwd: string;

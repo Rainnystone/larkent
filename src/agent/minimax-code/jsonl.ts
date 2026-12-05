@@ -46,6 +46,8 @@ export class MinimaxCodeJsonlTranslator {
   private resumeHandleEmitted = false;
   private readonly itemText = new Map<string, string>();
   private readonly openTools = new Map<string, string>();
+  /** item id -> the call id chosen when that item's call was first seen. */
+  private readonly itemToolIds = new Map<string, string>();
   private readonly finishedTools = new Set<string>();
   private lastUsage: AgentEvent | undefined;
   private lastModel: string | undefined;
@@ -192,7 +194,10 @@ export class MinimaxCodeJsonlTranslator {
     const accumulated = this.itemText.get(id) ?? '';
     this.itemText.delete(id);
     if (content === undefined || content === accumulated) return events;
-    const suffix = content.startsWith(accumulated) ? content.slice(accumulated.length) : content;
+    // Thinking deltas cannot be retracted, so a finished item that diverged
+    // from what was streamed must not be appended again as a second copy.
+    if (!content.startsWith(accumulated)) return events;
+    const suffix = content.slice(accumulated.length);
     if (suffix) events.push({ type: 'thinking', delta: suffix });
     return events;
   }
@@ -207,12 +212,16 @@ export class MinimaxCodeJsonlTranslator {
       this.core.anomaly();
       return [];
     }
-    const id = nonEmptyString(toolCall.id) ?? itemId;
-    const name = nonEmptyString(toolCall.name);
+    // Pair on the item id, not on a per-event recomputation: a later update
+    // may add `toolCall.id` or carry only status and output, and re-deriving
+    // the id would split one call into an unclosed one plus a second call.
+    const id = this.itemToolIds.get(itemId) ?? nonEmptyString(toolCall.id) ?? itemId;
+    const name = nonEmptyString(toolCall.name) ?? this.openTools.get(id);
     if (!name) {
       this.core.anomaly();
       return [];
     }
+    this.itemToolIds.set(itemId, id);
 
     const events: AgentEvent[] = [];
     // A fresh item.started may reuse a completed id; later updates must not
