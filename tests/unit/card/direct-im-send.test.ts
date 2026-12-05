@@ -7,6 +7,7 @@ import { CodexJsonlTranslator } from '../../../src/agent/codex/jsonl.js';
 import { CursorJsonlTranslator } from '../../../src/agent/cursor/jsonl.js';
 import { GrokJsonlTranslator } from '../../../src/agent/grok/jsonl.js';
 import { KimiJsonlTranslator } from '../../../src/agent/kimi/jsonl.js';
+import { MinimaxCodeJsonlTranslator } from '../../../src/agent/minimax-code/jsonl.js';
 import { DevinTranscriptTranslator } from '../../../src/agent/devin/transcript.js';
 import { AGENT_KINDS, type AgentKind } from '../../../src/agent/registry.js';
 import { OUTBOUND_SKIP_CLI_SENT_METRIC } from '../../../src/card/direct-im-send.js';
@@ -324,6 +325,35 @@ function eventsFromKindJsonl(kind: AgentKind, success: boolean): AgentEvent[] {
         { type: 'final_text', content: ANSWER },
         done(),
       ];
+    case 'minimax-code': {
+      const t = new MinimaxCodeJsonlTranslator();
+      const toolCall = {
+        id: 'tool-1',
+        name: 'bash',
+        input: { command },
+        output,
+        status: success ? 'completed' : 'failed',
+      };
+      return [
+        ...t.translate({ type: 'session.started', sessionId: 'sess' }),
+        ...t.translate({
+          type: 'item.started',
+          item: { id: 'msg-1:tool:0', type: 'tool_call', toolCall: { ...toolCall, status: 'started' } },
+        }),
+        ...t.translate({
+          type: 'item.completed',
+          item: { id: 'msg-1:tool:0', type: 'tool_call', toolCall },
+        }),
+        ...t.translate({
+          type: 'item.completed',
+          item: { id: 'msg-1:message', type: 'agent_message', content: ANSWER },
+        }),
+        ...t.translate({
+          type: 'exec.completed',
+          result: { type: 'exec.result', status: 'succeeded', output: ANSWER, sessionId: 'sess' },
+        }),
+      ];
+    }
     case 'devin': {
       const translator = new DevinTranscriptTranslator();
       return [

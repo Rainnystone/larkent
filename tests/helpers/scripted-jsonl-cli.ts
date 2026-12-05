@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { writeScriptedJsonlExecutable, type ScriptedJsonlExecutable } from './fake-executable.js';
 
-export const PIN_AGENT_KINDS = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin'] as const;
+export const PIN_AGENT_KINDS = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code'] as const;
 export type PinAgentKind = (typeof PIN_AGENT_KINDS)[number];
 
 export interface JsonlScript {
@@ -125,6 +125,7 @@ export function pinAgentKind(kind: PinAgentKind): PinAgentKind {
     case 'cursor':
     case 'antigravity':
     case 'devin':
+    case 'minimax-code':
       return kind;
     default: {
       const _never: never = kind;
@@ -149,6 +150,8 @@ export function defaultBinaryName(kind: PinAgentKind): string {
       return 'agy';
     case 'devin':
       return 'devin';
+    case 'minimax-code':
+      return 'mcode';
     default: {
       const _never: never = kind;
       throw new Error(`unhandled agent kind: ${String(_never)}`);
@@ -172,6 +175,8 @@ export function envBinVarName(kind: PinAgentKind): string {
       return 'LARK_CHANNEL_ANTIGRAVITY_BIN';
     case 'devin':
       return 'LARK_CHANNEL_DEVIN_BIN';
+    case 'minimax-code':
+      return 'LARK_CHANNEL_MCODE_BIN';
     default: {
       const _never: never = kind;
       throw new Error(`unhandled agent kind: ${String(_never)}`);
@@ -195,6 +200,8 @@ export function adapterDisplayName(kind: PinAgentKind): string {
       return 'Antigravity CLI';
     case 'devin':
       return 'Devin CLI';
+    case 'minimax-code':
+      return 'MiniMax Code';
     default: {
       const _never: never = kind;
       throw new Error(`unhandled agent kind: ${String(_never)}`);
@@ -321,6 +328,32 @@ export function jsonlScript(kind: PinAgentKind, scenario: 'success' | 'error'): 
       return {
         lines: [PIN_ANSWER],
         exportSessionId: PIN_SESSION,
+      };
+    case 'minimax-code':
+      // The controlled runtime rewrites `sessionId` keys and the PINNED_ANSWER
+      // value, and the adapter sends the prompt on stdin (`--input -`).
+      return {
+        lines: [
+          { type: 'exec.started', sessionId: PIN_SESSION },
+          { type: 'session.started', sessionId: PIN_SESSION },
+          { type: 'turn.started', sessionId: PIN_SESSION },
+          {
+            type: 'item.completed',
+            sessionId: PIN_SESSION,
+            item: { id: 'pin:message', type: 'agent_message', content: PIN_ANSWER },
+          },
+          {
+            type: 'exec.completed',
+            sessionId: PIN_SESSION,
+            result: {
+              schemaVersion: 1,
+              type: 'exec.result',
+              sessionId: PIN_SESSION,
+              status: 'succeeded',
+              output: PIN_ANSWER,
+            },
+          },
+        ],
       };
     default: {
       const _never: never = kind;

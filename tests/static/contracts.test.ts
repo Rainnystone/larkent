@@ -21,18 +21,20 @@ const collectTsFiles = (rel: string): string[] => {
 };
 
 describe('static architecture contracts', () => {
-  it('declares image and raw resume behavior for all seven adapters', () => {
-    const descriptors = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin'].map(kind => descriptorFor(requireAgentKind(kind)));
-    expect(descriptors.map(d => d.acceptsImagePaths)).toEqual([false, true, false, false, false, false, false]);
-    expect(descriptors.map(d => d.acceptsRawResumeHandle)).toEqual([true, false, true, true, true, true, true]);
+  it('declares image and raw resume behavior for all eight adapters', () => {
+    const descriptors = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code'].map(kind => descriptorFor(requireAgentKind(kind)));
+    expect(descriptors.map(d => d.acceptsImagePaths)).toEqual([false, true, false, false, false, false, false, true]);
+    expect(descriptors.map(d => d.acceptsRawResumeHandle)).toEqual([true, false, true, true, true, true, true, true]);
+    expect(descriptors.map(d => d.resume.requiresPolicyMatch ?? false)).toEqual([false, false, false, false, false, false, false, true]);
+    expect(descriptors.map(d => d.maxImageAttachments)).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined, 20]);
   });
 
   it('routes factories and detection through descriptors without reverse adapter imports', () => {
     expect(read('src/runtime/agent-runtime.ts')).not.toMatch(/\bfactories\b|new \w+Adapter\b/);
     expect(read('src/cli/agent-detection.ts')).not.toMatch(
-      /\[\s*['"](?:claude|codex|kimi|grok|cursor|antigravity|devin)['"](?:\s*,\s*['"](?:claude|codex|kimi|grok|cursor|antigravity|devin)['"]){5}\s*,?\s*\]/,
+      /\[\s*['"](?:claude|codex|kimi|grok|cursor|antigravity|devin|minimax-code)['"](?:\s*,\s*['"](?:claude|codex|kimi|grok|cursor|antigravity|devin|minimax-code)['"]){5}\s*,?\s*\]/,
     );
-    for (const kind of ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin']) {
+    for (const kind of ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code']) {
       expect(read(`src/agent/${kind}/adapter.ts`)).not.toMatch(/from ['"].*\/(?:registry|cli\/agent-detection)(?:\.js)?['"]/);
     }
   });
@@ -46,7 +48,7 @@ describe('static architecture contracts', () => {
   });
 
   it('keeps adapter metadata independent of the central registry', () => {
-    for (const kind of ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin'] as const) {
+    for (const kind of ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code'] as const) {
       const metadataPath = `src/agent/${kind}/metadata.ts`;
       expect(existsSync(join(root, metadataPath)), metadataPath).toBe(true);
       expect(read(metadataPath), metadataPath).not.toMatch(
@@ -76,6 +78,7 @@ describe('static architecture contracts', () => {
       expect(read(file), file).not.toMatch(/agent\/cursor/);
       expect(read(file), file).not.toMatch(/agent\/antigravity/);
       expect(read(file), file).not.toMatch(/agent\/devin/);
+      expect(read(file), file).not.toMatch(/agent\/minimax-code/);
     }
   });
 
@@ -118,13 +121,13 @@ describe('static architecture contracts', () => {
     }
   });
 
-  it('keeps the seven-kind union only in src/agent/registry.ts', () => {
+  it('keeps the agent-kind union only in src/agent/registry.ts', () => {
     const files = [
       ...collectTsFiles('src'),
       ...collectTsFiles('web/src'),
     ].filter((file) => file !== 'src/agent/registry.ts' && !file.endsWith('.d.ts'));
     const strayUnion =
-      /['"](?:claude|codex|kimi|grok|cursor|antigravity|devin)['"](?:\s*\|\s*['"](?:claude|codex|kimi|grok|cursor|antigravity|devin)['"]){5}/;
+      /['"](?:claude|codex|kimi|grok|cursor|antigravity|devin|minimax-code)['"](?:\s*\|\s*['"](?:claude|codex|kimi|grok|cursor|antigravity|devin|minimax-code)['"]){5}/;
     for (const file of files) {
       const source = read(file)
         .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -134,7 +137,7 @@ describe('static architecture contracts', () => {
   });
 
   it('spawns agent CLIs only from the JSONL runner or the dedicated Devin ACP runner', () => {
-    for (const kind of ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin'] as const) {
+    for (const kind of ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code'] as const) {
       for (const file of collectTsFiles(`src/agent/${kind}`)) {
         if (file === 'src/agent/devin/acp.ts') {
           expect(read(file), file).toMatch(/from ['"]\.\.\/\.\.\/platform\/spawn['"]/);

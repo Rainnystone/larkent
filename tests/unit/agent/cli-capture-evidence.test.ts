@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { replay, replayKinds, transcriptCase, type ReplayKind } from '../../helpers/transcript-replay';
+import { replay, toolCaptureKinds, transcriptCase, type ReplayKind } from '../../helpers/transcript-replay';
 
 const CAPTURED_AT = '2026-10-27';
 
@@ -55,7 +55,8 @@ function containsKey(value: unknown, key: string): boolean {
 }
 
 describe('D03a capture inventory (no 1.5.3 recapture on this PATH)', () => {
-  it.each(replayKinds)('%s long-tool header records version and 2026-10-27 provenance', (kind) => {
+  // Only kinds with a real D03a tool capture; see `toolCaptureKinds`.
+  it.each(toolCaptureKinds)('%s long-tool header records version and 2026-10-27 provenance', (kind) => {
     const header = loadRecords(kind, 'long-tool')[0];
     expect(header?.transcript).toBe(1);
     expect(header?.kind).toBe(kind);
@@ -161,7 +162,7 @@ describe('D03a capture inventory (no 1.5.3 recapture on this PATH)', () => {
     }
   });
 
-  it.each(replayKinds)('%s long-tool still emits a pairable tool_use and tool_result', (kind) => {
+  it.each(toolCaptureKinds)('%s long-tool still emits a pairable tool_use and tool_result', (kind) => {
     const events = replay(transcriptCase(kind, 'long-tool'));
     const started = events.find((event) => event.type === 'tool_use');
     expect(started?.type).toBe('tool_use');

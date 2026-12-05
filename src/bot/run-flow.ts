@@ -107,6 +107,7 @@ export interface ResolveRunResumeHandleInput {
  * in the catalog, so a SessionStore lookup would miss an existing thread.
  */
 export function resolveRunResumeHandle(input: ResolveRunResumeHandleInput): string | undefined {
+  const descriptor = descriptorFor(input.agentId);
   const catalogHandle = input.sessionCatalog?.activeFor({
     scopeId: input.scopeId,
     agentId: input.agentId,
@@ -115,7 +116,10 @@ export function resolveRunResumeHandle(input: ResolveRunResumeHandleInput): stri
   })?.resumeHandle;
   if (catalogHandle) return catalogHandle;
   if (input.allowSessionStore === false) return undefined;
-  if (descriptorFor(input.agentId).resume.label !== 'session') return undefined;
+  if (descriptor.resume.label !== 'session') return undefined;
+  // The legacy store is fingerprint-blind: after a policy change the catalog
+  // misses and this fallback would resume a session the CLI refuses to reuse.
+  if (descriptor.resume.requiresPolicyMatch === true) return undefined;
   return input.sessions.resumeFor(input.scopeId, input.cwdRealpath, input.agentId);
 }
 

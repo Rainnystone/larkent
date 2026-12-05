@@ -6,6 +6,7 @@ import { cursorCapability } from './cursor/metadata';
 import { devinCapability } from './devin/metadata';
 import { grokCapability } from './grok/metadata';
 import { kimiCapability } from './kimi/metadata';
+import { minimaxCodeCapability } from './minimax-code/metadata';
 import { descriptorFor, type AgentDescriptor } from './registry';
 
 export {
@@ -16,6 +17,7 @@ export {
   devinCapability,
   grokCapability,
   kimiCapability,
+  minimaxCodeCapability,
 };
 export type { PromptInjectionMode } from './definition';
 
