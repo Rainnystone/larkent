@@ -32,7 +32,6 @@ export interface MinimaxCodeRunOptions extends MinimaxCodeAgentOptions {
 
 export interface MinimaxCodeAccessFlags {
   access: EffectiveAccess;
-  permission: MinimaxCodePermission;
   /** Set when the bridge access cannot be enforced headlessly. */
   unsupported?: 'read-only';
 }
@@ -146,14 +145,18 @@ export function minimaxCodePolicyInputs(options: unknown): Record<string, unknow
  * mcode headless has no read-only or workspace-write tier: `smart` asks for
  * confirmation and fails the whole turn, so unattended runs need `full`.
  * read-only therefore fails closed instead of silently running with full access.
+ *
+ * This deliberately contributes no `permission`: the executor merges the
+ * mapped flags over the profile's `agent.options`, so emitting one here would
+ * make an explicit profile `permission` unreachable.
  */
 export function mapMinimaxCodeEffectiveAccess(access: EffectiveAccess): MinimaxCodeAccessFlags {
   switch (access) {
     case 'read-only':
-      return { access, permission: 'full', unsupported: 'read-only' };
+      return { access, unsupported: 'read-only' };
     case 'workspace':
     case 'full':
-      return { access, permission: 'full' };
+      return { access };
     default: {
       const _never: never = access;
       return _never;
@@ -161,11 +164,11 @@ export function mapMinimaxCodeEffectiveAccess(access: EffectiveAccess): MinimaxC
   }
 }
 
+/** An explicit profile `permission` wins; every enforceable access level runs `full`. */
 export function resolveMinimaxCodePermission(
   options: MinimaxCodeRunOptions,
 ): MinimaxCodePermission {
-  if (options.permission) return options.permission;
-  return options.access ? mapMinimaxCodeEffectiveAccess(options.access).permission : 'full';
+  return options.permission ?? 'full';
 }
 
 export function minimaxCodeAccessStatus(access: EffectiveAccess): string {

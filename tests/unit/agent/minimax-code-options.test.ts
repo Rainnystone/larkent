@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { mergeAgentOptions } from '../../../src/agent/types.js';
 import { MinimaxCodeAdapter } from '../../../src/agent/minimax-code/adapter.js';
 import { buildMinimaxCodeArgs, MAX_MINIMAX_CODE_FILES } from '../../../src/agent/minimax-code/argv.js';
 import {
@@ -45,20 +46,30 @@ describe('minimax-code agent options', () => {
     }, false)).toEqual({ access: 'workspace', unsupported: 'read-only' });
   });
 
-  it('maps the three bridge access levels onto mcode permissions', () => {
+  it('maps the three bridge access levels without inventing a permission', () => {
     expect(mapMinimaxCodeEffectiveAccess('read-only')).toEqual({
       access: 'read-only',
-      permission: 'full',
       unsupported: 'read-only',
     });
-    expect(mapMinimaxCodeEffectiveAccess('workspace')).toEqual({ access: 'workspace', permission: 'full' });
-    expect(mapMinimaxCodeEffectiveAccess('full')).toEqual({ access: 'full', permission: 'full' });
+    expect(mapMinimaxCodeEffectiveAccess('workspace')).toEqual({ access: 'workspace' });
+    expect(mapMinimaxCodeEffectiveAccess('full')).toEqual({ access: 'full' });
   });
 
   it('resolves the permission flag from an explicit option, then the policy default', () => {
     expect(resolveMinimaxCodePermission({ permission: 'smart' })).toBe('smart');
     expect(resolveMinimaxCodePermission({ access: 'workspace' })).toBe('full');
     expect(resolveMinimaxCodePermission({})).toBe('full');
+  });
+
+  it('keeps an explicit profile permission over the policy-mapped run options', () => {
+    // The executor merges mapEffectiveAccess() over the profile options, so a
+    // mapped permission would make agent.options.permission unreachable.
+    const runOptions = mergeAgentOptions(mapMinimaxCodeEffectiveAccess('workspace'), {
+      permissionMode: undefined,
+      sandbox: undefined,
+    });
+    const merged = mergeAgentOptions({ permission: 'smart' }, runOptions);
+    expect(resolveMinimaxCodePermission(parseMinimaxCodeAgentOptions(merged, false))).toBe('smart');
   });
 
   it('feeds only the resume-affecting inputs that are actually set into the policy fingerprint', () => {
