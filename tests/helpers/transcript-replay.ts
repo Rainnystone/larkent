@@ -6,11 +6,23 @@ import { GrokJsonlTranslator } from '../../src/agent/grok/jsonl';
 import { CursorJsonlTranslator } from '../../src/agent/cursor/jsonl';
 import { AntigravityJsonlTranslator } from '../../src/agent/antigravity/jsonl';
 import { DevinTranscriptTranslator } from '../../src/agent/devin/transcript';
+import { MinimaxCodeJsonlTranslator } from '../../src/agent/minimax-code/jsonl';
 import type { AgentEvent } from '../../src/agent/types';
 import { stripTerminalText } from '../../src/agent/terminal-text';
 
-export const replayKinds = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin'] as const;
+export const replayKinds = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code'] as const;
 export type ReplayKind = typeof replayKinds[number];
+
+/**
+ * Kinds that own a real tool-call capture (`long-tool`, `narration-tool-answer`,
+ * `two-tools`). MiniMax Code is deliberately absent: the authorized probe scope
+ * forbade tool-calling prompts, so no real tool transcript exists for it.
+ * `tests/fixtures/transcripts/minimax-code/README.md` records the gap, and its
+ * tool pairing is covered by unit tests and synthetic boundaries instead.
+ */
+export const toolCaptureKinds: readonly ReplayKind[] = replayKinds.filter(
+  (kind) => kind !== 'minimax-code',
+);
 export interface ReplayStep {
   method: 'translate' | 'finish' | 'fail';
   args: unknown[];
@@ -26,6 +38,7 @@ const translators = {
   claude: ClaudeStreamTranslator, codex: CodexJsonlTranslator, kimi: KimiJsonlTranslator,
   grok: GrokJsonlTranslator, cursor: CursorJsonlTranslator,
   antigravity: AntigravityJsonlTranslator, devin: DevinTranscriptTranslator,
+  'minimax-code': MinimaxCodeJsonlTranslator,
 };
 
 /** A fresh real translator per sequence; no adapter, process, credentials or clock. */
@@ -111,7 +124,7 @@ export function transcriptCase(kind: ReplayKind, scenario: string): ReplayCase {
   } else if (records.some(record => record.note?.includes('SIGTERM sent'))) {
     steps.push({ method: 'finish', args: ['interrupted'] });
   } else if (exit.code !== 0 && exit.code !== null) {
-    const name = kind === 'antigravity' ? 'agy' : kind;
+    const name = kind === 'antigravity' ? 'agy' : kind === 'minimax-code' ? 'mcode' : kind;
     const stderr = stripTerminalText(records.filter(record => record.stderr !== undefined).map(record => record.stderr).join('\n')).trim().slice(0, 500);
     steps.push({ method: 'fail', args: [`${name} exited with code ${exit.code}${stderr ? `: ${stderr}` : ''}`] });
   } else {

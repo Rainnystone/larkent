@@ -44,7 +44,7 @@ const plan = JSON.parse(readFileSync(join(directory, 'plan.json'), 'utf8'));
 let acpSessionRequest;
 async function executeContract(acpPrompt) {
 let stdin = '';
-if (kind === 'claude' || kind === 'codex') for await (const chunk of process.stdin) stdin += chunk;
+if (kind === 'claude' || kind === 'codex' || kind === 'minimax-code') for await (const chunk of process.stdin) stdin += chunk;
 const promptFileAt = argv.indexOf('--prompt-file');
 const promptFromFile = promptFileAt >= 0 ? readFileSync(argv[promptFileAt + 1], 'utf8') : '';
 const prompt = acpPrompt || stdin || promptFromFile || (kind === 'cursor' ? argv.at(-1) : argv[argv.indexOf('-p') + 1]);
