@@ -34,7 +34,8 @@ All eight use the same runtime contracts. CLI-specific options, image handling, 
 
 ## Requirements
 
-- Node.js 20.12 or newer and pnpm matching the version in [package.json](package.json).
+- Node.js 24 LTS (recommended and used by CI). Node.js 22.12 or newer on the 22.x line is also supported.
+- pnpm matching the version in [package.json](package.json).
 - At least one supported coding CLI installed and logged in.
 - [Lark CLI](https://github.com/larksuite/cli) installed.
 - A Feishu / Lark account that can register an application or authorize an existing one.

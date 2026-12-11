@@ -34,7 +34,8 @@ Larkent 保留这些体验，并扩展到更多 agent。主要区别在于，八
 
 ## 环境要求
 
-- Node.js 20.12 或更新版本；pnpm 版本以 [package.json](package.json) 为准。
+- 推荐 Node.js 24 LTS，CI 使用此版本。也支持 22.x 系列的 22.12 或更新版本。
+- pnpm 版本以 [package.json](package.json) 为准。
 - 至少安装并登录一种支持的 coding CLI。
 - 已安装 [Lark CLI](https://github.com/larksuite/cli)。
 - 可以注册应用或授权已有应用的飞书 / Lark 账号。
