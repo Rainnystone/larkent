@@ -108,7 +108,7 @@ export function mergeDeviceLoginScopes(needed: readonly string[], granted?: read
   return result;
 }
 
-interface ExecResult {
+export interface ExecResult {
   code: number | null;
   stdout: string;
   stderr: string;
@@ -122,7 +122,7 @@ export type LarkCliExec = (
   timeoutMs: number,
 ) => Promise<ExecResult>;
 
-const defaultExec: LarkCliExec = (args, env, timeoutMs) =>
+export const defaultLarkCliExec: LarkCliExec = (args, env, timeoutMs) =>
   new Promise<ExecResult>((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -147,7 +147,7 @@ const defaultExec: LarkCliExec = (args, env, timeoutMs) =>
     });
   });
 
-function larkCliEnv(ctx: UserImContext): NodeJS.ProcessEnv {
+export function userImEnv(ctx: UserImContext): NodeJS.ProcessEnv {
   const appPaths = resolveAppPaths({ rootDir: ctx.rootDir, profile: ctx.profile });
   return buildLarkChannelEnv({
     profile: appPaths.profile,
@@ -159,7 +159,7 @@ function larkCliEnv(ctx: UserImContext): NodeJS.ProcessEnv {
 }
 
 /** First JSON value found in `text` (lark-cli prints JSON on stdout). */
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   const trimmed = text.trim();
   if (!trimmed) return undefined;
   try {
@@ -178,7 +178,7 @@ function parseJson(text: string): unknown {
   }
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
+export function isRecord(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
 
@@ -228,33 +228,87 @@ function isUsableUserAuthorization(user: Record<string, unknown>): boolean {
   );
 }
 
+const STORED_AUTH_HINT_KEYS = [
+  'openId',
+  'userName',
+  'tokenStatus',
+  'scope',
+  'expiresAt',
+  'refreshExpiresAt',
+  'grantedAt',
+] as const;
+
+function parseTimestampMs(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+export interface UserIdentityClassification {
+  usable: boolean;
+  needsReauth: boolean;
+  notAuthorized: boolean;
+  /** Usable authorization that carries no refresh token (cannot renew). */
+  noRefreshToken: boolean;
+  verifyFailed: boolean;
+  refreshExpiresAt?: number;
+}
+
+/**
+ * Shared classification of lark-cli's `identities.user` object. Used by the
+ * console status adapter and background renewal so both agree on usable,
+ * definitive re-authorization and no-refresh-token states.
+ */
+export function inspectUserIdentity(
+  user: Record<string, unknown>,
+  root?: Record<string, unknown>,
+): UserIdentityClassification {
+  const status = typeof user.status === 'string' ? user.status : undefined;
+  const usable = isUsableUserAuthorization(user);
+  const verifyFailed = status === 'verify_failed';
+  const hasStoredHints = STORED_AUTH_HINT_KEYS.some((key) => {
+    const value = user[key];
+    return typeof value === 'string' && value.trim().length > 0;
+  });
+  // A stored authorization that is missing with remembered metadata, or that
+  // lark-cli reports as `expired`, cannot recover without re-authorization.
+  // `error`, `not_configured` and `verify_failed` are not definitive.
+  const needsReauth = !usable && (status === 'expired' || (status === 'missing' && hasStoredHints));
+  const knownUnauthorized =
+    status === 'missing' || status === 'not_authorized' || Object.keys(user).length === 0;
+  const notAuthorized = !usable && !needsReauth && !verifyFailed && knownUnauthorized && !hasStoredHints;
+  const refreshExpiresAt =
+    parseTimestampMs(user.refreshExpiresAt) ?? parseTimestampMs(root?.refreshExpiresAt);
+  const issuedFalse = user.refresh_token_issued === false || root?.refresh_token_issued === false;
+  const issuedTrue = user.refresh_token_issued === true || root?.refresh_token_issued === true;
+  const noRefreshToken = usable && (issuedFalse || (!issuedTrue && refreshExpiresAt === undefined));
+  return {
+    usable,
+    needsReauth,
+    notAuthorized,
+    noRefreshToken,
+    verifyFailed,
+    ...(refreshExpiresAt !== undefined ? { refreshExpiresAt } : {}),
+  };
+}
+
 /**
  * Whether an unusable user identity is a definitive re-authorization state
- * rather than a first-time profile or an ordinary failure. Only a lark-cli
+ * rather than a first-time profile or an ordinary failure. A lark-cli
  * `missing` identity that still carries remembered user or stored-token
- * metadata counts; `error`, `not_configured` and `verify_failed` do not.
+ * metadata counts, and so does an explicit `expired` status; `error`,
+ * `not_configured` and `verify_failed` do not.
  */
 function requiresReauth(user: Record<string, unknown>): boolean {
-  // Only `missing` is a definitive stored-authorization failure here. `error`
-  // (local read failure), `not_configured` and `verify_failed` (an ambiguous
-  // verification failure) never demand re-authorization on their own, even when
-  // lark-cli copies remembered profile details into the object.
-  if (user.status !== 'missing') return false;
-  // lark-cli reports `missing` both for a never-authorized profile (no fields)
-  // and for a stored authorization that is gone, expired or unusable (remembered
-  // user or stored token metadata present).
-  for (const key of ['openId', 'userName', 'tokenStatus', 'scope', 'expiresAt', 'refreshExpiresAt', 'grantedAt']) {
-    const value = user[key];
-    if (typeof value === 'string' && value.trim()) return true;
-  }
-  return false;
+  return inspectUserIdentity(user).needsReauth;
 }
 
 export async function getUserAuthStatus(
   ctx: UserImContext,
-  exec: LarkCliExec = defaultExec,
+  exec: LarkCliExec = defaultLarkCliExec,
 ): Promise<UserAuthStatus> {
-  const r = await exec(['auth', 'status', '--json'], larkCliEnv(ctx), 15_000);
+  const r = await exec(['auth', 'status', '--json'], userImEnv(ctx), 15_000);
   const json = r.timedOut || r.code !== 0 ? undefined : parseJson(r.stdout);
   if (json === undefined) {
     throw new Error(cliError(r, '读取授权状态失败'));
@@ -287,13 +341,13 @@ export function hasScope(status: UserAuthStatus, anyOf: string[]): boolean {
 export async function startDeviceLogin(
   ctx: UserImContext,
   scopes: string[] = LIST_CHAT_SCOPES,
-  exec: LarkCliExec = defaultExec,
+  exec: LarkCliExec = defaultLarkCliExec,
 ): Promise<DeviceLogin> {
   // Request exactly the scopes we need (not `--domain im`) so authorization
   // isn't rejected for unrelated un-grantable scopes like im:message.send_as_user.
   const r = await exec(
     ['auth', 'login', '--no-wait', '--json', '--scope', scopes.join(' ')],
-    larkCliEnv(ctx),
+    userImEnv(ctx),
     30_000,
   );
   const json = parseJson(r.stdout);
@@ -354,11 +408,11 @@ function parseLoginRefreshInfo(json: unknown): { refreshTokenIssued?: boolean; w
 export async function completeDeviceLogin(
   ctx: UserImContext,
   deviceCode: string,
-  exec: LarkCliExec = defaultExec,
+  exec: LarkCliExec = defaultLarkCliExec,
 ): Promise<CompleteDeviceLoginResult> {
   const r = await exec(
     ['auth', 'login', '--device-code', deviceCode, '--json'],
-    larkCliEnv(ctx),
+    userImEnv(ctx),
     30_000,
   );
   if (r.code === 0) {
@@ -380,7 +434,7 @@ export interface UserChatsPage {
 
 const DEFAULT_PAGE_SIZE = 8;
 
-interface CliErrorEnvelope {
+export interface CliErrorEnvelope {
   type?: string;
   subtype?: string;
   message?: string;
@@ -389,7 +443,7 @@ interface CliErrorEnvelope {
 }
 
 /** Parse lark-cli's typed error envelope from stderr (or stdout as a fallback). */
-function parseCliErrorEnvelope(r: ExecResult): CliErrorEnvelope | undefined {
+export function parseCliErrorEnvelope(r: ExecResult): CliErrorEnvelope | undefined {
   for (const text of [r.stderr, r.stdout]) {
     const json = parseJson(text);
     if (!isRecord(json)) continue;
@@ -418,6 +472,7 @@ const DEFINITIVE_AUTH_SUBTYPES = new Set([
   'token_missing',
   'token_invalid',
   'token_expired',
+  'expired',
   'refresh_token_invalid',
   'refresh_token_expired',
   'refresh_token_revoked',
@@ -432,7 +487,7 @@ const DEFINITIVE_AUTH_SUBTYPES = new Set([
  * definitive authentication/authorization failures get a reason; network,
  * timeout, CLI, policy, retryable and unknown failures stay ordinary.
  */
-function classifyCliAuthFailure(env: CliErrorEnvelope | undefined): UserImFailureReason | undefined {
+export function classifyCliAuthFailure(env: CliErrorEnvelope | undefined): UserImFailureReason | undefined {
   if (!env || env.retryable) return undefined;
   if (env.type === 'authentication') {
     return env.subtype && DEFINITIVE_AUTH_SUBTYPES.has(env.subtype) ? 'reauth' : undefined;
@@ -476,7 +531,7 @@ function parseChatsPage(r: ExecResult, prefix: string): UserChatsPage {
 export async function listUserChats(
   ctx: UserImContext,
   opts: { pageSize?: number; pageToken?: string } = {},
-  exec: LarkCliExec = defaultExec,
+  exec: LarkCliExec = defaultLarkCliExec,
 ): Promise<UserChatsPage> {
   // active_time (descending) → most recently active groups first, which is far
   // more useful in a picker than the default create_time (oldest first).
@@ -492,14 +547,14 @@ export async function listUserChats(
     String(opts.pageSize ?? DEFAULT_PAGE_SIZE),
   ];
   if (opts.pageToken) args.push('--page-token', opts.pageToken);
-  return parseChatsPage(await exec(args, larkCliEnv(ctx), 30_000), '列出群失败');
+  return parseChatsPage(await exec(args, userImEnv(ctx), 30_000), '列出群失败');
 }
 
 /** Search the user's visible groups by name (one page). */
 export async function searchUserChats(
   ctx: UserImContext,
   opts: { query: string; pageSize?: number; pageToken?: string },
-  exec: LarkCliExec = defaultExec,
+  exec: LarkCliExec = defaultLarkCliExec,
 ): Promise<UserChatsPage> {
   const args = [
     'im',
@@ -513,14 +568,14 @@ export async function searchUserChats(
     String(opts.pageSize ?? DEFAULT_PAGE_SIZE),
   ];
   if (opts.pageToken) args.push('--page-token', opts.pageToken);
-  return parseChatsPage(await exec(args, larkCliEnv(ctx), 30_000), '搜索群失败');
+  return parseChatsPage(await exec(args, userImEnv(ctx), 30_000), '搜索群失败');
 }
 
 export async function addBotToChat(
   ctx: UserImContext,
   chatId: string,
   botAppId: string,
-  exec: LarkCliExec = defaultExec,
+  exec: LarkCliExec = defaultLarkCliExec,
 ): Promise<AddBotResult> {
   const r = await exec(
     [
@@ -537,7 +592,7 @@ export async function addBotToChat(
       'user',
       '--json',
     ],
-    larkCliEnv(ctx),
+    userImEnv(ctx),
     30_000,
   );
   const json = parseJson(r.stdout);

@@ -27,6 +27,7 @@ import {
 } from './locks';
 import { assertLiveRootAllowed } from './live-root';
 import { createKeepAwake, type KeepAwake, type KeepAwakeHandle } from '../platform/keep-awake';
+import type { UserAuthRenewalOverrides } from '../lark-cli/user-auth-renewal';
 import { resolveProfileRuntime } from './profile-runtime';
 import {
   register,
@@ -49,6 +50,8 @@ export interface SupervisorOptions {
   runPreflight?: boolean;
   /** Injectable for tests. Defaults to the platform keep-awake holder. */
   keepAwake?: KeepAwake;
+  /** Injectable for tests: background user-auth renewal clock/timers/exec. */
+  userAuthRenewal?: UserAuthRenewalOverrides;
 }
 
 export interface ManagedStatus {
@@ -99,6 +102,7 @@ class ManagedProfile {
     private onExitCommand: (profile: string) => Promise<void>,
     private readonly runPreflight: boolean,
     private readonly keepAwake: KeepAwake,
+    private readonly userAuthRenewal: UserAuthRenewalOverrides,
   ) {
     this.ledger = new BackfillLedger(appPaths.backfillStateFile, {
       pruneHorizonMs: () => getBackfillPruneHorizonMs(this.cfg),
@@ -161,6 +165,7 @@ class ManagedProfile {
       automations: this.automations,
       controls: this.controls,
       appPaths: this.appPaths,
+      userAuthRenewal: this.userAuthRenewal,
     });
     const botName = this.bridge.channel.botIdentity?.name;
     if (botName) {
@@ -372,6 +377,7 @@ class ManagedProfile {
         automations: this.automations,
         controls: nextControls,
         appPaths: nextRuntime.appPaths,
+        userAuthRenewal: this.userAuthRenewal,
       });
       try {
         await this.bridge.disconnect(
@@ -574,6 +580,7 @@ export class Supervisor {
       (p) => this.stopProfile(p),
       this.opts.runPreflight !== false,
       this.keepAwake,
+      this.opts.userAuthRenewal ?? {},
     );
     this.managed.set(appPaths.profile, managed);
     try {
