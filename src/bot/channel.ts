@@ -787,6 +787,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   });
 
   const recover = async (outage?: Outage): Promise<void> => {
+    userAuthRenewal?.resume();
     const now = (deps.now ?? Date.now)();
     await recovery.run({
       since: outage?.since ?? ledger?.getLiveAt() ?? now,
@@ -1099,6 +1100,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     disconnect: async (opts?: { stopReason?: StopRequest }) => {
       closing = true;
       userAuthRenewal?.stop();
+      await userAuthRenewal?.flush();
       detachAutomationChatLifecycle();
       automationsScheduler?.stop();
       await automationsScheduler?.idle();
