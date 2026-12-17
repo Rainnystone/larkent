@@ -57,6 +57,133 @@ describe('user-im lark-cli helpers', () => {
     expect(status.scopes).toEqual([]);
   });
 
+  it('treats needs_refresh as usable and keeps user name, open id and scopes', async () => {
+    const exec = stub(() => ({
+      stdout: JSON.stringify({
+        appId: 'cli_x',
+        identities: {
+          bot: { status: 'ready', available: true },
+          user: {
+            status: 'needs_refresh',
+            available: true,
+            tokenStatus: 'needs_refresh',
+            userName: '测试用户',
+            openId: 'ou_abc',
+            scope: 'im:chat:read im:chat.members:write_only',
+            message: 'User identity: needs refresh (will auto-refresh on next user API call)',
+          },
+        },
+        identity: 'user',
+      }),
+    }));
+    const status = await getUserAuthStatus(ctx, exec);
+    expect(status).toEqual({
+      loggedIn: true,
+      userName: '测试用户',
+      openId: 'ou_abc',
+      scopes: ['im:chat:read', 'im:chat.members:write_only'],
+    });
+  });
+
+  const authStatusFixtures: Array<{ name: string; user: Record<string, unknown>; loggedIn: boolean }> = [
+    {
+      name: 'ready/valid',
+      user: {
+        status: 'ready',
+        available: true,
+        tokenStatus: 'valid',
+        userName: '测试用户',
+        openId: 'ou_abc',
+        scope: 'im:chat:read',
+      },
+      loggedIn: true,
+    },
+    {
+      name: 'needs_refresh',
+      user: {
+        status: 'needs_refresh',
+        available: true,
+        tokenStatus: 'needs_refresh',
+        scope: 'im:chat:read',
+      },
+      loggedIn: true,
+    },
+    {
+      name: 'needs_refresh status field only',
+      user: { status: 'needs_refresh', available: true },
+      loggedIn: true,
+    },
+    {
+      name: 'needs_refresh tokenStatus field only',
+      user: { available: true, tokenStatus: 'needs_refresh' },
+      loggedIn: true,
+    },
+    {
+      name: 'valid tokenStatus field only',
+      user: { available: true, tokenStatus: 'valid' },
+      loggedIn: true,
+    },
+    {
+      name: 'missing',
+      user: { status: 'missing', available: false, message: 'User identity: missing (no user logged in)' },
+      loggedIn: false,
+    },
+    {
+      name: 'expired',
+      user: {
+        status: 'missing',
+        available: false,
+        tokenStatus: 'expired',
+        message: 'User identity: missing (refresh token expired)',
+      },
+      loggedIn: false,
+    },
+    {
+      name: 'verify_failed',
+      user: {
+        status: 'verify_failed',
+        available: false,
+        verified: false,
+        tokenStatus: 'needs_refresh',
+        message: 'User identity: verify failed: server rejected token',
+      },
+      loggedIn: false,
+    },
+    {
+      name: 'error',
+      user: { status: 'error', available: false, message: 'User identity: could not be read' },
+      loggedIn: false,
+    },
+    {
+      name: 'not_configured',
+      user: {
+        status: 'not_configured',
+        available: false,
+        message: 'User identity: not configured (missing app config)',
+      },
+      loggedIn: false,
+    },
+    {
+      name: 'ready status but unavailable',
+      user: { status: 'ready', available: false, tokenStatus: 'valid' },
+      loggedIn: false,
+    },
+  ];
+
+  for (const fixture of authStatusFixtures) {
+    it(`classifies auth status fixture ${fixture.name} as ${fixture.loggedIn ? 'usable' : 'not usable'}`, async () => {
+      const exec = stub(() => ({
+        stdout: JSON.stringify({
+          appId: 'cli_x',
+          identities: { bot: { status: 'ready', available: true }, user: fixture.user },
+          identity: fixture.loggedIn ? 'user' : 'bot',
+        }),
+      }));
+      const status = await getUserAuthStatus(ctx, exec);
+      expect(status.loggedIn).toBe(fixture.loggedIn);
+    });
+  }
+
   it('starts the device flow with explicit --scope (never --domain im) and extracts URL + code', async () => {
     const exec = stub((args) => {
       // Must request specific scopes, not the whole im domain (which pulls in
