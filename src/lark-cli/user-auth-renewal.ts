@@ -295,6 +295,8 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
   private timer: unknown;
   private timerArmed = false;
   private writeQueue: Promise<void> = Promise.resolve();
+  /** Definitive-outcome notification + commit owned by the current tick. */
+  private pendingCommit: Promise<void> | undefined;
 
   constructor(deps: UserAuthRenewalDeps) {
     this.profile = deps.profile;
@@ -377,6 +379,9 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
   }
 
   async flush(): Promise<void> {
+    // A definitive notice may finish after stop(); wait for its state commit
+    // so an already-delivered owner DM is never repeated after restart.
+    while (this.pendingCommit) await this.pendingCommit;
     await this.writeQueue;
   }
 
@@ -533,12 +538,36 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     const { level, event } = SETTLE_LOGS[outcome];
     this.logEvent(level, event, outcome, nextAt);
     if (outcome === 'reauth' || outcome === 'no_refresh_token') {
-      await this.notifyDefinitiveFailure(outcome, nextAt, epoch);
+      const commit = this.commitDefinitiveOutcome(outcome, nextAt, epoch);
+      this.pendingCommit = commit;
+      try {
+        await commit;
+      } finally {
+        if (this.pendingCommit === commit) this.pendingCommit = undefined;
+      }
       if (this.cancelled(epoch)) return;
+      this.armUntil(nextAt);
+      return;
     }
     await this.persist(outcome, nextAt);
     if (this.cancelled(epoch)) return;
     this.armUntil(nextAt);
+  }
+
+  /**
+   * Notify first, then persist the delivered episode and schedule. A stop while
+   * the notice is in flight still commits it so a restart does not repeat the
+   * direct message; a console re-authorization (new epoch) discards the stale
+   * tick instead of overwriting its reset state.
+   */
+  private async commitDefinitiveOutcome(
+    outcome: DefinitiveUserAuthOutcome,
+    nextAt: number,
+    epoch: number,
+  ): Promise<void> {
+    await this.notifyDefinitiveFailure(outcome, nextAt, epoch);
+    if (epoch !== this.authorizationEpoch) return;
+    await this.persist(outcome, nextAt);
   }
 
   /**
@@ -564,14 +593,14 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     try {
       delivered = await this.notifyOwner({ profile: this.profile, outcome, message });
     } catch (error) {
-      if (this.cancelled(epoch)) return;
+      if (epoch !== this.authorizationEpoch) return;
       log.warn('user-auth', 'notify-failed', {
         ...fields,
         err: error instanceof Error ? error.message : String(error),
       });
       return;
     }
-    if (this.cancelled(epoch)) return;
+    if (epoch !== this.authorizationEpoch) return;
     if (delivered === false) {
       log.warn('user-auth', 'owner-unresolved', fields);
       return;

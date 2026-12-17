@@ -1328,6 +1328,74 @@ describe('background authorization renewal component', () => {
     second.stop();
   });
 
+  it('commits a delivered owner notice before flush when stop lands mid-notification, so restart does not repeat it', async () => {
+    captureUserAuthLogs();
+    let notifyEnteredResolve!: () => void;
+    const notifyEntered = new Promise<void>((resolve) => {
+      notifyEnteredResolve = resolve;
+    });
+    let releaseNotifyResolve!: () => void;
+    const notifyGate = new Promise<void>((resolve) => {
+      releaseNotifyResolve = resolve;
+    });
+    const failure = {
+      status: 'missing',
+      available: false,
+      tokenStatus: 'expired',
+      openId: 'ou_owner',
+    };
+    const firstExec = stubExec(() => ({ code: 0, stdout: statusJson(failure) }));
+    const firstNotify = vi.fn(async () => {
+      notifyEnteredResolve();
+      await notifyGate;
+      return true;
+    });
+    const first = await componentHarness({ exec: firstExec.exec, notifyOwner: firstNotify });
+    await first.renewal.start();
+    await notifyEntered;
+    expect(firstNotify).toHaveBeenCalledTimes(1);
+
+    first.renewal.stop();
+    let flushed = false;
+    const flushing = first.renewal.flush().then(() => {
+      flushed = true;
+    });
+    await Promise.resolve();
+    expect(flushed).toBe(false);
+
+    releaseNotifyResolve();
+    await flushing;
+    expect(flushed).toBe(true);
+
+    const interval = userAuthRenewalIntervalMs('claude');
+    const state = JSON.parse(await readFile(first.statePath, 'utf8'));
+    expect(state.lastNotifiedEpisodeKey).toBe('reauth');
+    expect(state.lastAttemptAt).toBe(T0);
+    expect(state.nextAttemptAt).toBe(T0 + interval);
+
+    const restartedClock = new ManualClock(T0 + 60_000);
+    const secondExec = stubExec(() => ({ code: 0, stdout: statusJson(failure) }));
+    const secondNotify = vi.fn(async () => true);
+    const second = createUserAuthRenewal({
+      profile: 'claude',
+      rootDir: first.dir,
+      statePath: first.statePath,
+      exec: secondExec.exec,
+      now: restartedClock.now,
+      setTimeout: restartedClock.setTimeout,
+      clearTimeout: restartedClock.clearTimeout,
+      notifyOwner: secondNotify,
+    });
+    await second.start();
+    await second.idle();
+    expect(secondExec.calls).toHaveLength(0);
+    expect(restartedClock.pendingAt()).toEqual([T0 + interval]);
+    restartedClock.advanceTo(T0 + interval);
+    await second.idle();
+    expect(secondNotify).not.toHaveBeenCalled();
+    second.stop();
+  });
+
   it('does not notify again after a process restart on the same failure episode', async () => {
     captureUserAuthLogs();
     const user = {
