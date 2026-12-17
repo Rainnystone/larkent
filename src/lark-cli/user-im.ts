@@ -161,6 +161,12 @@ function findString(obj: unknown, re: RegExp, depth = 0): string | undefined {
   return undefined;
 }
 
+const USABLE_IDENTITY_STATUSES = new Set(['ready', 'valid', 'needs_refresh']);
+
+function isUsableIdentityStatus(value: unknown): boolean {
+  return typeof value === 'string' && USABLE_IDENTITY_STATUSES.has(value);
+}
+
 /**
  * lark-cli reports `needs_refresh` while the access token is inside its
  * refresh window or already expired but the refresh token is still alive;
@@ -168,16 +174,10 @@ function findString(obj: unknown, re: RegExp, depth = 0): string | undefined {
  * is usable. Only `available: true` with a usable status counts.
  */
 function isUsableUserAuthorization(user: Record<string, unknown>): boolean {
-  if (user.available !== true) return false;
   return (
-    user.status === 'ready' ||
-    isUsableTokenStatus(user.tokenStatus) ||
-    isUsableTokenStatus(user.status)
+    user.available === true &&
+    (isUsableIdentityStatus(user.status) || isUsableIdentityStatus(user.tokenStatus))
   );
-}
-
-function isUsableTokenStatus(value: unknown): boolean {
-  return value === 'valid' || value === 'needs_refresh';
 }
 
 export async function getUserAuthStatus(
