@@ -2,14 +2,19 @@ import type { LarkChannel } from '@larksuite/channel';
 import { fetchKnownChats } from '../bot/lark-info';
 import {
   ADD_BOT_SCOPES,
+  ADD_BOT_SCOPE_MESSAGE,
   addBotToChat,
   completeDeviceLogin,
   getUserAuthStatus,
   hasScope,
+  LIST_CHAT_SCOPES,
   listUserChats,
+  mergeDeviceLoginScopes,
   searchUserChats,
   startDeviceLogin,
+  UserImError,
   type AddBotResult,
+  type UserAuthStatus,
 } from '../lark-cli/user-im';
 import { isMeetingNo } from '../meeting/api';
 import { checkMeetingPreflight, type MeetingPreflight } from '../meeting/preflight';
@@ -307,7 +312,7 @@ export async function applyConfig(rt: UiRuntime, body: unknown): Promise<ConfigV
       );
     }
     if (err instanceof ApiError) throw err;
-    throw new ApiError(500, `保存失败：${err instanceof Error ? err.message : String(err)}`);
+    throw new ApiError(500, `保存失败：${errorMessage(err)}`);
   }
   log.info('ui', 'config-saved', { profile: rt.profile, mode: p.mode, live: true });
   return buildConfigView(rt, true);
@@ -335,7 +340,7 @@ export async function applyConfigToDisk(
       p.meeting,
     );
   } catch (err) {
-    throw new ApiError(500, `保存失败：${err instanceof Error ? err.message : String(err)}`);
+    throw new ApiError(500, `保存失败：${errorMessage(err)}`);
   }
   log.info('ui', 'config-saved', { profile: state.profile, mode: p.mode, live: false });
   return buildConfigView(state, false);
@@ -504,23 +509,41 @@ export async function meetingLeave(
   return { ok: await manager.leave(meetingId) };
 }
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 // ── user-identity group picker (lark-cli, owner's authorization) ─────────────
 
 /** Auth status for the owner's user identity (for the "我的群" flow). */
 export async function userAuthStatus(profile: string, rootDir?: string) {
-  return getUserAuthStatus({ profile, rootDir });
+  try {
+    return await getUserAuthStatus({ profile, rootDir });
+  } catch (err) {
+    throw new ApiError(400, errorMessage(err));
+  }
 }
 
 /**
  * Kick off the OAuth device flow; returns a URL the user opens to authorize.
- * `scopes` defaults (in user-im) to just the view-groups scope — the caller
- * passes the add-member scope only when the user actually needs it.
+ * Requests the union of the flow's needed scopes and the profile's currently
+ * granted scopes (deduplicated), falling back to the minimal needed set when
+ * granted scopes are unavailable.
  */
 export async function userLoginStart(profile: string, rootDir: string | undefined, scopes?: string[]) {
+  const needed = (scopes ?? []).map((s) => s.trim()).filter(Boolean);
+  const base = needed.length > 0 ? needed : LIST_CHAT_SCOPES;
+  let granted: string[] | undefined;
   try {
-    return await startDeviceLogin({ profile, rootDir }, scopes);
+    granted = (await getUserAuthStatus({ profile, rootDir })).scopes;
+  } catch {
+    granted = undefined;
+  }
+  const requested = mergeDeviceLoginScopes(base, granted);
+  try {
+    return await startDeviceLogin({ profile, rootDir }, requested);
   } catch (err) {
-    throw new ApiError(400, err instanceof Error ? err.message : String(err));
+    throw new ApiError(400, errorMessage(err));
   }
 }
 
@@ -531,7 +554,11 @@ export async function userLoginComplete(profile: string, rootDir: string | undef
   if (!deviceCode) throw new ApiError(400, 'deviceCode is required');
   const r = await completeDeviceLogin({ profile, rootDir }, deviceCode);
   if (!r.ok) throw new ApiError(400, r.message ?? '授权尚未完成');
-  return { ok: true };
+  return {
+    ok: true,
+    ...(r.refreshTokenIssued === false ? { refreshTokenIssued: false } : {}),
+    ...(r.warning ? { warning: r.warning } : {}),
+  };
 }
 
 export interface UserChatView {
@@ -558,7 +585,11 @@ export async function userChatsView(
       ? await searchUserChats({ profile, rootDir }, { query, pageToken: opts.pageToken })
       : await listUserChats({ profile, rootDir }, { pageToken: opts.pageToken });
   } catch (err) {
-    throw new ApiError(400, err instanceof Error ? err.message : String(err));
+    throw new ApiError(
+      400,
+      errorMessage(err),
+      err instanceof UserImError ? err.reason : undefined,
+    );
   }
   const botChats = channel ? await fetchKnownChats(channel).catch(() => []) : [];
   const botIds = new Set(botChats.map((c) => c.id));
@@ -580,11 +611,34 @@ export async function addBotToChatView(
   const chatId = typeof fv.chatId === 'string' ? fv.chatId.trim() : '';
   if (!chatId) throw new ApiError(400, 'chatId is required');
   // The listing flow only asks for the view scope; adding a member needs the
-  // write scope. If it's missing, ask the UI to run a targeted re-auth rather
-  // than surfacing a confusing permission error from the API.
-  const status = await getUserAuthStatus({ profile, rootDir });
-  if (!status.loggedIn || !hasScope(status, ADD_BOT_SCOPES)) {
-    return { ok: false, pending: false, needAuth: true, message: '拉bot进群需要额外授权（添加群成员）' };
+  // write scope. Distinguish a genuine scope gap from an unusable authorization:
+  // an expired/revoked authorization must never look like missing add-member
+  // permission, and transient/CLI failures stay ordinary errors.
+  let status: UserAuthStatus;
+  try {
+    status = await getUserAuthStatus({ profile, rootDir });
+  } catch (err) {
+    return { ok: false, pending: false, message: errorMessage(err) };
+  }
+  if (!status.loggedIn) {
+    if (!status.needsReauth) {
+      return {
+        ok: false,
+        pending: false,
+        needAuth: true,
+        message: '需要先完成飞书用户身份授权',
+      };
+    }
+    return {
+      ok: false,
+      pending: false,
+      needAuth: true,
+      reason: 'reauth',
+      message: '飞书授权已过期或被撤销，请重新授权',
+    };
+  }
+  if (!hasScope(status, ADD_BOT_SCOPES)) {
+    return { ok: false, pending: false, needAuth: true, reason: 'scope', message: ADD_BOT_SCOPE_MESSAGE };
   }
   const state = await loadProfileState(profile, rootDir);
   const botAppId = state.cfg.accounts?.app?.id;

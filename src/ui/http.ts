@@ -64,9 +64,15 @@ export function sendJs(res: ServerResponse, js: string): void {
   send(res, 200, 'application/javascript; charset=utf-8', js);
 }
 
+export type HttpErrorReason = 'reauth' | 'scope';
+
 /** HTTP-shaped error the servers turn into a JSON error response. */
 export class HttpError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+    public reason?: HttpErrorReason,
+  ) {
     super(message);
   }
 }

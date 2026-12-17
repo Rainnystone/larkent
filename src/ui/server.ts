@@ -100,7 +100,7 @@ async function handle(
     await route(req, res, deps, url);
   } catch (err) {
     if (err instanceof HttpError) {
-      sendJson(res, err.status, { error: err.message });
+      sendJson(res, err.status, { error: err.message, ...(err.reason ? { reason: err.reason } : {}) });
       return;
     }
     throw err;

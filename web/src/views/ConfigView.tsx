@@ -2,15 +2,25 @@ import { useEffect, useState, type ReactNode } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { apiGet, apiPost } from "@/lib/api";
 import type {
+  AddBotResult,
   ConfigView as ConfigData,
   DeviceLogin,
   KnownChat,
+  LoginCompleteResult,
   MeetingConfig,
   MeetingPreflight,
   MeetingsView,
   UserAuthStatus,
   UserChat,
 } from "@/lib/types";
+import {
+  authPromptStatus,
+  classifyChatFailure,
+  loginWarningNotice,
+  nextAfterAuthorization,
+  planPullFollowUp,
+  reauthPromptScopes,
+} from "./user-auth-flow";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -708,11 +718,6 @@ function BotChatsPane({ profile, open, added, onPick }: {
   );
 }
 
-// Minimal scopes, matching the backend. Listing needs only view; adding a
-// member additionally needs the write scope (requested on demand).
-const LIST_SCOPES = ["im:chat:read"];
-const ADD_BOT_SCOPES = ["im:chat:read", "im:chat.members:write_only"];
-
 function MyChatsPane({ profile, open, added, onPick }: {
   profile: string;
   open: boolean;
@@ -753,7 +758,14 @@ function MyChatsPane({ profile, open, added, onPick }: {
       setChats((prev) => (reset || !prev ? r.chats : [...prev, ...r.chats]));
       setNextToken(r.nextPageToken);
     } catch (e) {
-      setError(String((e as Error).message ?? e));
+      const failure = classifyChatFailure(e);
+      if (failure.kind !== "error") {
+        setStatus((prev) => authPromptStatus(prev, failure.kind));
+        setChats(null);
+        setError(null);
+      } else {
+        setError(failure.message);
+      }
     } finally {
       setListing(false);
     }
@@ -782,15 +794,35 @@ function MyChatsPane({ profile, open, added, onPick }: {
     if (!login) return;
     setBusy(true);
     try {
-      await apiPost("/api/auth/login/complete", { profile, deviceCode: login.deviceCode });
+      const result = await apiPost<LoginCompleteResult>("/api/auth/login/complete", {
+        profile,
+        deviceCode: login.deviceCode,
+      });
       setLogin(null);
       toast.success("授权成功");
+      const notice = loginWarningNotice(result);
+      if (notice) {
+        toast.warning(notice.title, {
+          description: (
+            <div className="space-y-1 text-xs">
+              <p>{notice.message}</p>
+              <p>原因：{notice.cause}</p>
+              {notice.settingsUrl && (
+                <a href={notice.settingsUrl} target="_blank" rel="noreferrer" className="underline">
+                  打开开发者后台安全设置
+                </a>
+              )}
+            </div>
+          ),
+          duration: 15000,
+        });
+      }
       const s = await loadStatus();
-      const pull = pendingPull;
+      const next = nextAfterAuthorization(s, pendingPull);
       setPendingPull(null);
-      if (pull) {
-        await pullBot(pull);
-      } else if (s?.loggedIn && s.scopes.includes("im:chat:read")) {
+      if (next.kind === "retry-pull") {
+        await pullBot(next.chatId);
+      } else if (next.kind === "list-chats") {
         await fetchChats(true);
       }
     } catch (e) {
@@ -801,22 +833,29 @@ function MyChatsPane({ profile, open, added, onPick }: {
   async function pullBot(id: string) {
     setBusy(true);
     try {
-      const r = await apiPost<{ ok: boolean; pending?: boolean; needAuth?: boolean; message?: string }>(
-        "/api/chats/add-bot",
-        { profile, chatId: id },
-      );
-      if (r.needAuth) {
+      const r = await apiPost<AddBotResult>("/api/chats/add-bot", { profile, chatId: id });
+      const follow = planPullFollowUp(r, id);
+      if (follow.kind === "authorize-scope") {
         // Missing the add-member scope → grant it, then retry this pull.
-        setPendingPull(id);
-        toast.message("拉bot进群需要额外授权（添加群成员）");
-        await startAuth(ADD_BOT_SCOPES);
+        setPendingPull(follow.chatId);
+        toast.message(follow.message);
+        await startAuth(follow.scopes);
         return;
       }
-      if (!r.ok) {
-        toast.error(r.message ?? "把 bot 拉进群失败");
+      if (follow.kind === "reauth-prompt") {
+        // Expired/revoked authorization → show the re-authorization prompt;
+        // do not start a device flow automatically.
+        setPendingPull(follow.chatId);
+        setLogin(null);
+        setStatus((prev) => authPromptStatus(prev, "reauth"));
+        toast.message(follow.message);
         return;
       }
-      if (r.pending) {
+      if (follow.kind === "error") {
+        toast.error(follow.message);
+        return;
+      }
+      if (follow.kind === "pending") {
         toast.success("已申请，等待群主/管理员通过");
       } else {
         onPick(id, chats?.find((c) => c.id === id)?.name);
@@ -835,7 +874,13 @@ function MyChatsPane({ profile, open, added, onPick }: {
     return (
       <div className="space-y-3 py-2">
         <p className="text-sm text-muted-foreground">
-          {pendingPull ? "把 bot 拉进群需要授权「添加群成员」权限。" : "列出「我的群」需要授权「查看群」权限。"}
+          {status?.needsReauth
+            ? pendingPull
+              ? "飞书授权已失效，请重新授权；授权成功后会继续把 bot 拉进群。"
+              : "飞书授权已失效，请重新授权。"
+            : pendingPull
+              ? "把 bot 拉进群需要授权「添加群成员」权限。"
+              : "列出「我的群」需要授权「查看群」权限。"}
         </p>
         <div className="flex flex-col items-center gap-2">
           <div className="rounded-lg border bg-white p-3"><QRCodeSVG value={login.verificationUrl} size={160} /></div>
@@ -855,13 +900,21 @@ function MyChatsPane({ profile, open, added, onPick }: {
     );
   }
 
-  // Authorized for listing? If not, prompt the view-only grant.
+  // Authorized for listing? If not, prompt the view-only grant or re-authorization.
   if (status && !canList) {
     return (
       <div className="space-y-3 py-2">
-        <p className="text-sm text-muted-foreground">列出「我的群」需要用你的飞书身份授权一次（只需「查看群」权限）。</p>
+        <p className="text-sm text-muted-foreground">
+          {status.needsReauth
+            ? "你的飞书授权已过期或被撤销，请重新授权。"
+            : status.loggedIn
+              ? "当前飞书授权缺少「查看群」权限，请补充授权（会保留已授权的权限）。"
+              : "列出「我的群」需要用你的飞书身份授权一次（只需「查看群」权限）。"}
+        </p>
         {error && <p className="text-sm text-destructive">{error}</p>}
-        <Button onClick={() => startAuth(LIST_SCOPES)} disabled={busy}>{busy ? "请稍候…" : "去授权（查看群）"}</Button>
+        <Button onClick={() => startAuth(reauthPromptScopes(pendingPull))} disabled={busy}>
+          {busy ? "请稍候…" : status.needsReauth ? "重新授权" : status.loggedIn ? "补充授权（查看群）" : "去授权（查看群）"}
+        </Button>
       </div>
     );
   }
