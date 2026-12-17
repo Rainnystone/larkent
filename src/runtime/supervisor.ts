@@ -1,3 +1,4 @@
+import { dirname } from 'node:path';
 import pkg from '../../package.json';
 import { BackfillLedger } from '../bot/backfill-ledger';
 import { AutomationsStore } from '../automations/store';
@@ -5,7 +6,7 @@ import { TurnJournal } from '../bot/turn-journal';
 import { startChannel as realStartChannel, type BridgeChannel } from '../bot/channel';
 import type { Controls } from '../commands';
 import type { StopRequest } from '../bot/run-outcome';
-import type { AppPaths } from '../config/app-paths';
+import { resolveAppPaths, type AppPaths } from '../config/app-paths';
 import { getBackfillPruneHorizonMs, isComplete, type AppConfig } from '../config/schema';
 import type { AgentKind, ProfileConfig } from '../config/profile-schema';
 import type { AgentAdapter } from '../agent/types';
@@ -27,7 +28,10 @@ import {
 } from './locks';
 import { assertLiveRootAllowed } from './live-root';
 import { createKeepAwake, type KeepAwake, type KeepAwakeHandle } from '../platform/keep-awake';
-import type { UserAuthRenewalOverrides } from '../lark-cli/user-auth-renewal';
+import {
+  resetUserAuthRenewalState,
+  type UserAuthRenewalOverrides,
+} from '../lark-cli/user-auth-renewal';
 import { resolveProfileRuntime } from './profile-runtime';
 import {
   register,
@@ -500,6 +504,18 @@ export class Supervisor {
 
   channelFor(profile: string) {
     return this.managed.get(profile)?.bridge?.channel;
+  }
+
+  /** A console authorization succeeded: reset renewal state and nudge an online profile. */
+  async userAuthCompleted(profile: string): Promise<void> {
+    const renewal = this.managed.get(profile)?.bridge?.userAuthRenewal;
+    if (renewal) {
+      await renewal.reauthorized();
+      return;
+    }
+    const rootDir = this.opts.rootDir ?? dirname(this.opts.configPath);
+    const paths = resolveAppPaths({ rootDir, profile });
+    await resetUserAuthRenewalState(paths.userAuthRenewalStateFile, profile);
   }
 
   list(): ManagedStatus[] {

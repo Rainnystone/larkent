@@ -11,6 +11,8 @@ import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import {
   createUserAuthRenewal,
+  type UserAuthOwnerNotice,
+  type UserAuthRenewal,
   type UserAuthRenewalOverrides,
 } from '../lark-cli/user-auth-renewal';
 import { capabilityForProfile } from '../agent/capability';
@@ -305,6 +307,8 @@ function stringifyArgs(args: unknown[]): string {
 
 export interface BridgeChannel {
   channel: LarkChannel;
+  /** Background user-identity authorization renewal (enabled by the host). */
+  userAuthRenewal?: UserAuthRenewal;
   disconnect(opts?: { stopReason?: StopRequest }): Promise<void>;
   recover(outage?: Outage): Promise<void>;
   recoverMissed(outage?: Outage): Promise<void>;
@@ -351,6 +355,13 @@ export interface StartChannelDeps {
 export async function startChannel(deps: StartChannelDeps): Promise<BridgeChannel> {
   const { cfg, agent, sessions, sessionCatalog, workspaces, ledger, journal, controls } = deps;
   const renewalStateFile = deps.appPaths?.userAuthRenewalStateFile;
+  let renewalChannel: LarkChannel | undefined;
+  const notifyOwner = async (notice: UserAuthOwnerNotice): Promise<boolean> => {
+    const ownerId = controls.botOwnerId;
+    if (!renewalChannel || !ownerId || !ownerId.startsWith('ou_')) return false;
+    await renewalChannel.send(ownerId, { text: notice.message });
+    return true;
+  };
   const userAuthRenewal =
     deps.userAuthRenewal && renewalStateFile
       ? createUserAuthRenewal({
@@ -361,6 +372,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           now: deps.userAuthRenewal.now ?? deps.now,
           setTimeout: deps.userAuthRenewal.setTimeout,
           clearTimeout: deps.userAuthRenewal.clearTimeout,
+          notifyOwner: deps.userAuthRenewal.notifyOwner ?? notifyOwner,
         })
       : undefined;
   const pluginCatalog = await deploymentPluginCatalog(deps.appPaths?.rootDir ?? dirname(controls.configPath));
@@ -513,6 +525,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   };
 
   const channel = createLarkChannel(opts);
+  renewalChannel = channel;
   installFeishuTokenRetry(channel);
   const cotClient = new CotClient({
     tenant: cfg.accounts.app.tenant,
@@ -1071,6 +1084,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
 
   return {
     channel,
+    ...(userAuthRenewal ? { userAuthRenewal } : {}),
     recover,
     recoverMissed: recover,
     tickLink: () => started.tick(),

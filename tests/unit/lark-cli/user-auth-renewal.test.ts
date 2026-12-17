@@ -399,6 +399,12 @@ function captureUserAuthLogs(): { calls: CapturedLog[] } {
   return { calls };
 }
 
+type TestOwnerNotifier = (notice: {
+  profile: string;
+  outcome: string;
+  message: string;
+}) => Promise<boolean | void> | boolean | void;
+
 async function componentHarness(opts: {
   profile?: string;
   nowMs?: number;
@@ -406,6 +412,7 @@ async function componentHarness(opts: {
   stateRaw?: string;
   exec: LarkCliExec;
   clock?: ManualClock;
+  notifyOwner?: TestOwnerNotifier;
 }) {
   const dir = await mkdtemp(join(tmpdir(), 'user-auth-renewal-component-'));
   roots.push(dir);
@@ -425,6 +432,7 @@ async function componentHarness(opts: {
     now: clock.now,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
+    ...(opts.notifyOwner ? { notifyOwner: opts.notifyOwner } : {}),
   });
   return { dir, statePath, clock, profile, renewal };
 }
@@ -597,7 +605,8 @@ describe('background authorization renewal component', () => {
       }
       return { code: 0, stdout: statusJson({ ...usableUser, verified: true }) };
     });
-    const h = await componentHarness({ exec });
+    const notifyOwner = vi.fn(async () => true);
+    const h = await componentHarness({ exec, notifyOwner });
 
     await h.renewal.start();
     await h.renewal.idle();
@@ -636,6 +645,7 @@ describe('background authorization renewal component', () => {
     expect(logs.calls.some((c) => c.event === 'reauth-required' || c.event === 'no-refresh-token')).toBe(false);
     expect(consoleWarn).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
+    expect(notifyOwner).not.toHaveBeenCalled();
     expect(calls.filter((c) => isVerifyCall(c.args))).toHaveLength(5);
     h.renewal.stop();
   });
@@ -1012,5 +1022,395 @@ describe('background authorization renewal component', () => {
     expect(cleared).not.toHaveProperty('lastNotifiedEpisodeKey');
     expect(cleared.lastSuccessAt).toBe(T0);
     ok.renewal.stop();
+  });
+
+  it('notifies the bot owner once per failure episode for a definitive reauth without leaking secrets', async () => {
+    const logs = captureUserAuthLogs();
+    const { exec, calls } = stubExec(() => ({
+      code: 0,
+      stdout: statusJson({
+        status: 'missing',
+        available: false,
+        tokenStatus: 'expired',
+        openId: 'ou_owner',
+        message: 'User identity: missing (refresh token expired)',
+        accessToken: 'secret-access-token',
+        refreshToken: 'secret-refresh-token',
+        device_code: 'secret-device-code',
+        authorization_code: 'secret-auth-code',
+      }),
+    }));
+    const notices: Array<{ profile: string; outcome: string; message: string }> = [];
+    const notifyOwner = vi.fn(async (notice: { profile: string; outcome: string; message: string }) => {
+      notices.push(notice);
+      return true;
+    });
+    const h = await componentHarness({ exec, notifyOwner });
+
+    await h.renewal.start();
+    await h.renewal.idle();
+
+    expect(calls.map((c) => c.args)).toEqual([['auth', 'status', '--json']]);
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+    expect(notices[0]).toMatchObject({ profile: 'claude', outcome: 'reauth' });
+    expect(notices[0]?.message).toContain('claude');
+    expect(notices[0]?.message).toMatch(/控制台/);
+    expect(notices[0]?.message).toMatch(/重新授权/);
+    const serialized = JSON.stringify(notices);
+    for (const secret of ['secret-access-token', 'secret-refresh-token', 'secret-device-code', 'secret-auth-code']) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(logs.calls.map((c) => c.event)).toEqual(['reauth-required']);
+    expect(JSON.parse(await readFile(h.statePath, 'utf8')).lastNotifiedEpisodeKey).toBe('reauth');
+
+    h.clock.advanceTo(T0 + userAuthRenewalIntervalMs('claude'));
+    await h.renewal.idle();
+    expect(calls.filter((c) => isVerifyCall(c.args))).toEqual([]);
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(await readFile(h.statePath, 'utf8')).lastNotifiedEpisodeKey).toBe('reauth');
+    h.renewal.stop();
+  });
+
+  it('notifies once when a usable authorization has no refresh token, with the app-setting fix', async () => {
+    captureUserAuthLogs();
+    const { exec, calls } = stubExec(() => ({
+      code: 0,
+      stdout: statusJson(
+        { status: 'ready', available: true, tokenStatus: 'valid', openId: 'ou_owner' },
+        { refresh_token_issued: false },
+      ),
+    }));
+    const notices: Array<{ profile: string; outcome: string; message: string }> = [];
+    const notifyOwner = vi.fn(async (notice: { profile: string; outcome: string; message: string }) => {
+      notices.push(notice);
+      return true;
+    });
+    const h = await componentHarness({ exec, notifyOwner });
+
+    await h.renewal.start();
+    await h.renewal.idle();
+
+    expect(calls.map((c) => c.args)).toEqual([['auth', 'status', '--json']]);
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+    expect(notices[0]).toMatchObject({ profile: 'claude', outcome: 'no_refresh_token' });
+    expect(notices[0]?.message).toContain('claude');
+    expect(notices[0]?.message).toMatch(/Refresh user_access_token/);
+    expect(notices[0]?.message).toMatch(/发布/);
+    expect(notices[0]?.message).toMatch(/重新授权/);
+    expect(JSON.parse(await readFile(h.statePath, 'utf8')).lastNotifiedEpisodeKey).toBe('no_refresh_token');
+
+    h.clock.advanceTo(T0 + userAuthRenewalIntervalMs('claude'));
+    await h.renewal.idle();
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+    h.renewal.stop();
+  });
+
+  it('does not notify again after a process restart on the same failure episode', async () => {
+    captureUserAuthLogs();
+    const user = {
+      status: 'missing',
+      available: false,
+      tokenStatus: 'expired',
+      openId: 'ou_owner',
+    };
+    const firstExec = stubExec(() => ({ code: 0, stdout: statusJson(user) }));
+    const firstNotifier = vi.fn(async () => true);
+    const first = await componentHarness({ exec: firstExec.exec, notifyOwner: firstNotifier });
+    await first.renewal.start();
+    await first.renewal.idle();
+    expect(firstNotifier).toHaveBeenCalledTimes(1);
+    first.renewal.stop();
+
+    const restartedClock = new ManualClock(T0 + 60_000);
+    const secondExec = stubExec(() => ({ code: 0, stdout: statusJson(user) }));
+    const secondNotifier = vi.fn(async () => true);
+    const second = createUserAuthRenewal({
+      profile: 'claude',
+      rootDir: first.dir,
+      statePath: first.statePath,
+      exec: secondExec.exec,
+      now: restartedClock.now,
+      setTimeout: restartedClock.setTimeout,
+      clearTimeout: restartedClock.clearTimeout,
+      notifyOwner: secondNotifier,
+    });
+    await second.start();
+    await second.idle();
+
+    expect(secondExec.calls.map((c) => c.args)).toEqual([['auth', 'status', '--json']]);
+    expect(secondNotifier).not.toHaveBeenCalled();
+    second.stop();
+  });
+
+  it('clears the episode after a successful renewal so a later failure notifies again', async () => {
+    captureUserAuthLogs();
+    const failure = {
+      status: 'missing',
+      available: false,
+      tokenStatus: 'expired',
+      openId: 'ou_owner',
+    };
+    let mode: 'failure' | 'ok' = 'failure';
+    const { exec } = stubExec((args) => {
+      if (mode === 'failure') return { code: 0, stdout: statusJson(failure) };
+      return { code: 0, stdout: statusJson({ ...usableUser, verified: isVerifyCall(args) }) };
+    });
+    const notifyOwner = vi.fn(async () => true);
+    const h = await componentHarness({ exec, notifyOwner });
+    await h.renewal.start();
+    await h.renewal.idle();
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+
+    const interval = userAuthRenewalIntervalMs('claude');
+    mode = 'ok';
+    h.clock.advanceTo(T0 + interval);
+    await h.renewal.idle();
+    let state = JSON.parse(await readFile(h.statePath, 'utf8'));
+    expect(state.lastSuccessAt).toBe(T0 + interval);
+    expect(state).not.toHaveProperty('lastNotifiedEpisodeKey');
+
+    mode = 'failure';
+    h.clock.advanceTo(T0 + 2 * interval);
+    await h.renewal.idle();
+    expect(notifyOwner).toHaveBeenCalledTimes(2);
+    state = JSON.parse(await readFile(h.statePath, 'utf8'));
+    expect(state.lastNotifiedEpisodeKey).toBe('reauth');
+    h.renewal.stop();
+  });
+
+  it('resets renewal state and checks immediately after a console authorization, and notifies on a later failure', async () => {
+    captureUserAuthLogs();
+    let mode: 'ok' | 'failure' = 'ok';
+    const { exec, calls } = stubExec((args) => {
+      if (mode === 'failure') {
+        return {
+          code: 0,
+          stdout: statusJson({ status: 'missing', available: false, tokenStatus: 'expired', openId: 'ou_owner' }),
+        };
+      }
+      return {
+        code: 0,
+        stdout: statusJson({ ...usableUser, verified: isVerifyCall(args) }),
+      };
+    });
+    const notifyOwner = vi.fn(async () => true);
+    const h = await componentHarness({
+      exec,
+      notifyOwner,
+      state: {
+        schemaVersion: 1,
+        lastAttemptAt: T0 - 60_000,
+        lastSuccessAt: T0 - HOUR_MS,
+        consecutiveTransientFailures: 1,
+        lastNotifiedEpisodeKey: 'reauth',
+      },
+    });
+    await h.renewal.start();
+    await h.renewal.idle();
+    expect(calls).toHaveLength(0);
+    expect(h.clock.pendingAt()).toEqual([T0 + USER_AUTH_BACKOFF_MS[0] - 60_000]);
+
+    await h.renewal.reauthorized();
+    await h.renewal.idle();
+
+    expect(calls.map((c) => c.args)).toEqual([
+      ['auth', 'status', '--json'],
+      ['auth', 'status', '--json', '--verify'],
+    ]);
+    let state = JSON.parse(await readFile(h.statePath, 'utf8'));
+    expect(state.lastSuccessAt).toBe(T0);
+    expect(state.consecutiveTransientFailures).toBe(0);
+    expect(state).not.toHaveProperty('lastNotifiedEpisodeKey');
+    expect(h.clock.pendingAt()).toEqual([T0 + userAuthRenewalIntervalMs('claude')]);
+    expect(notifyOwner).not.toHaveBeenCalled();
+
+    mode = 'failure';
+    h.clock.advanceTo(T0 + userAuthRenewalIntervalMs('claude'));
+    await h.renewal.idle();
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+    state = JSON.parse(await readFile(h.statePath, 'utf8'));
+    expect(state.lastNotifiedEpisodeKey).toBe('reauth');
+    h.renewal.stop();
+  });
+
+  it('logs an unresolved bot owner without throwing and leaves the episode unnotified', async () => {
+    const logs = captureUserAuthLogs();
+    const { exec } = stubExec(() => ({
+      code: 0,
+      stdout: statusJson({ status: 'missing', available: false, tokenStatus: 'expired', openId: 'ou_owner' }),
+    }));
+    const notifyOwner = vi.fn(async () => false);
+    const h = await componentHarness({ exec, notifyOwner });
+
+    await h.renewal.start();
+    await h.renewal.idle();
+
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+    expect(logs.calls.map((c) => c.event)).toEqual(['reauth-required', 'owner-unresolved']);
+    expect(logs.calls[1]?.fields).toMatchObject({ profile: 'claude', outcome: 'reauth' });
+    expect(typeof logs.calls[1]?.fields.nextAttemptAt).toBe('string');
+    expect(JSON.parse(await readFile(h.statePath, 'utf8'))).not.toHaveProperty('lastNotifiedEpisodeKey');
+    expect(h.clock.pendingAt()).toHaveLength(1);
+    h.renewal.stop();
+  });
+
+  it('catches an owner notification failure without escaping the tick', async () => {
+    const logs = captureUserAuthLogs();
+    const { exec } = stubExec(() => ({
+      code: 0,
+      stdout: statusJson({ status: 'missing', available: false, tokenStatus: 'expired', openId: 'ou_owner' }),
+    }));
+    const notifyOwner = vi.fn(async () => {
+      throw new Error('owner send failed');
+    });
+    const h = await componentHarness({ exec, notifyOwner });
+
+    await h.renewal.start();
+    await h.renewal.idle();
+
+    expect(logs.calls.map((c) => c.event)).toEqual(['reauth-required', 'notify-failed']);
+    expect(logs.calls[1]?.fields).toMatchObject({ profile: 'claude', outcome: 'reauth' });
+    expect(String(logs.calls[1]?.fields.err)).toContain('owner send failed');
+    expect(JSON.parse(await readFile(h.statePath, 'utf8'))).not.toHaveProperty('lastNotifiedEpisodeKey');
+    expect(h.clock.pendingAt()).toHaveLength(1);
+    h.renewal.stop();
+  });
+
+  it('drops a stale in-flight failure result when a console authorization completes mid-notification', async () => {
+    captureUserAuthLogs();
+    let mode: 'failure' | 'ok' = 'failure';
+    let notifyEnteredResolve!: () => void;
+    const notifyEntered = new Promise<void>((resolve) => {
+      notifyEnteredResolve = resolve;
+    });
+    let releaseNotifyResolve!: () => void;
+    const notifyGate = new Promise<void>((resolve) => {
+      releaseNotifyResolve = resolve;
+    });
+    const { exec, calls } = stubExec((args) => {
+      if (mode === 'failure') {
+        return {
+          code: 0,
+          stdout: statusJson({ status: 'missing', available: false, tokenStatus: 'expired', openId: 'ou_owner' }),
+        };
+      }
+      return { code: 0, stdout: statusJson({ ...usableUser, verified: isVerifyCall(args) }) };
+    });
+    const notifyOwner = vi.fn(async () => {
+      notifyEnteredResolve();
+      await notifyGate;
+      return true;
+    });
+    const h = await componentHarness({ exec, notifyOwner });
+
+    await h.renewal.start();
+    await notifyEntered;
+    mode = 'ok';
+    await h.renewal.reauthorized();
+
+    expect(JSON.parse(await readFile(h.statePath, 'utf8'))).toEqual({
+      schemaVersion: 1,
+      consecutiveTransientFailures: 0,
+    });
+    releaseNotifyResolve();
+    await h.renewal.idle();
+
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+    expect(calls.map((c) => c.args)).toEqual([
+      ['auth', 'status', '--json'],
+      ['auth', 'status', '--json'],
+      ['auth', 'status', '--json', '--verify'],
+    ]);
+    const state = JSON.parse(await readFile(h.statePath, 'utf8'));
+    expect(state.lastSuccessAt).toBe(T0);
+    expect(state).not.toHaveProperty('lastNotifiedEpisodeKey');
+    h.renewal.stop();
+  });
+
+  it('does not let a stale in-flight state write overwrite a re-authorization reset', async () => {
+    captureUserAuthLogs();
+    const actualAtomic = await vi.importActual<typeof import('../../../src/platform/atomic-write')>(
+      '../../../src/platform/atomic-write',
+    );
+    const writeMock = vi.mocked(atomicWrite.writeFileAtomic);
+    let persistEnteredResolve!: () => void;
+    const persistEntered = new Promise<void>((resolve) => {
+      persistEnteredResolve = resolve;
+    });
+    let releasePersistResolve!: () => void;
+    const persistGate = new Promise<void>((resolve) => {
+      releasePersistResolve = resolve;
+    });
+    writeMock.mockImplementationOnce(async (...args) => {
+      persistEnteredResolve();
+      await persistGate;
+      return actualAtomic.writeFileAtomic(...args);
+    });
+    const { exec } = stubExec(() => ({
+      code: 0,
+      stdout: statusJson({ status: 'missing', available: false, tokenStatus: 'expired', openId: 'ou_owner' }),
+    }));
+    const h = await componentHarness({ exec, notifyOwner: vi.fn(async () => true) });
+
+    await h.renewal.start();
+    await persistEntered;
+    const reset = h.renewal.reauthorized();
+    h.renewal.stop();
+    releasePersistResolve();
+    await reset;
+    await h.renewal.idle();
+
+    expect(JSON.parse(await readFile(h.statePath, 'utf8'))).toEqual({
+      schemaVersion: 1,
+      consecutiveTransientFailures: 0,
+    });
+  });
+
+  it('stays silent for transient local and verify failures', async () => {
+    const cases: Array<{ name: string; exec: LarkCliExec }> = [
+      {
+        name: 'local timeout',
+        exec: stubExec(() => ({ code: null, timedOut: true })).exec,
+      },
+      {
+        name: 'local lock contention envelope',
+        exec: stubExec(() => ({
+          code: 3,
+          stderr: JSON.stringify({
+            ok: false,
+            error: { type: 'network', subtype: 'lock_busy', message: 'lock busy', retryable: true },
+          }),
+        })).exec,
+      },
+      {
+        name: 'ambiguous verify failure',
+        exec: stubExec((args) =>
+          isVerifyCall(args)
+            ? {
+                code: 0,
+                stdout: statusJson({
+                  status: 'verify_failed',
+                  available: false,
+                  verified: false,
+                  tokenStatus: 'needs_refresh',
+                  openId: 'ou_owner',
+                  refreshExpiresAt: FUTURE_REFRESH_EXPIRY,
+                }),
+              }
+            : { code: 0, stdout: statusJson(usableUser) },
+        ).exec,
+      },
+    ];
+    for (const c of cases) {
+      const logs = captureUserAuthLogs();
+      const notifyOwner = vi.fn(async () => true);
+      const h = await componentHarness({ exec: c.exec, notifyOwner });
+      await h.renewal.start();
+      await h.renewal.idle();
+      expect(notifyOwner, c.name).not.toHaveBeenCalled();
+      expect(logs.calls.map((x) => x.event), c.name).toEqual(['retry-scheduled']);
+      h.renewal.stop();
+      vi.restoreAllMocks();
+    }
   });
 });
