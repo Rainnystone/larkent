@@ -513,6 +513,139 @@ describe('background authorization renewal component', () => {
     h.renewal.stop();
   });
 
+  it('persists the expiry-guarded next check and restores it across restart', async () => {
+    captureUserAuthLogs();
+    const refreshExpiresAt = new Date(T0 + 20 * HOUR_MS).toISOString();
+    const makeExec = () =>
+      stubExec((args) =>
+        isVerifyCall(args)
+          ? { code: 0, stdout: statusJson({ ...usableUser, refreshExpiresAt, verified: true }) }
+          : { code: 0, stdout: statusJson({ ...usableUser, refreshExpiresAt }) },
+      );
+    const firstExec = makeExec();
+    const first = await componentHarness({ exec: firstExec.exec });
+    await first.renewal.start();
+    await first.renewal.idle();
+
+    const expectedNext = T0 + 10 * HOUR_MS;
+    expect(firstExec.calls).toHaveLength(2);
+    expect(first.clock.pendingAt()).toEqual([expectedNext]);
+    expect(JSON.parse(await readFile(first.statePath, 'utf8')).nextAttemptAt).toBe(expectedNext);
+    first.renewal.stop();
+
+    const restartClock = new ManualClock(T0 + HOUR_MS);
+    const restartExec = makeExec();
+    const restarted = createUserAuthRenewal({
+      profile: 'claude',
+      rootDir: first.dir,
+      statePath: first.statePath,
+      exec: restartExec.exec,
+      now: restartClock.now,
+      setTimeout: restartClock.setTimeout,
+      clearTimeout: restartClock.clearTimeout,
+    });
+    await restarted.start();
+    await restarted.idle();
+    expect(restartExec.calls).toHaveLength(0);
+    expect(restartClock.pendingAt()).toEqual([expectedNext]);
+    restarted.stop();
+
+    const overdueClock = new ManualClock(expectedNext + HOUR_MS);
+    const overdueExec = stubExec((args) =>
+      isVerifyCall(args)
+        ? { code: 0, stdout: statusJson({ ...usableUser, verified: true }) }
+        : { code: 0, stdout: statusJson(usableUser) },
+    );
+    const overdue = createUserAuthRenewal({
+      profile: 'claude',
+      rootDir: first.dir,
+      statePath: first.statePath,
+      exec: overdueExec.exec,
+      now: overdueClock.now,
+      setTimeout: overdueClock.setTimeout,
+      clearTimeout: overdueClock.clearTimeout,
+    });
+    await overdue.start();
+    await overdue.idle();
+    expect(overdueExec.calls.map((c) => c.args)).toEqual([
+      ['auth', 'status', '--json'],
+      ['auth', 'status', '--json', '--verify'],
+    ]);
+    expect(overdueClock.pendingAt()).toEqual([overdueClock.nowMs + userAuthRenewalIntervalMs('claude')]);
+    overdue.stop();
+  });
+
+  it('restores a guarded transient retry deadline across restart and falls back for legacy state', async () => {
+    captureUserAuthLogs();
+    const refreshExpiresAt = new Date(T0 + 4 * HOUR_MS).toISOString();
+    const transients =
+      (): StubbedResult => ({
+        code: 0,
+        stdout: statusJson({
+          status: 'verify_failed',
+          available: false,
+          verified: false,
+          tokenStatus: 'needs_refresh',
+          openId: 'ou_owner',
+          refreshExpiresAt,
+          message: 'User identity: verify failed: server rejected token',
+        }),
+      });
+    const makeExec = () =>
+      stubExec((args) =>
+        isVerifyCall(args) ? transients() : { code: 0, stdout: statusJson({ ...usableUser, refreshExpiresAt }) },
+      );
+    const firstExec = makeExec();
+    const first = await componentHarness({ exec: firstExec.exec });
+    await first.renewal.start();
+    await first.renewal.idle();
+    first.clock.advanceTo(T0 + USER_AUTH_BACKOFF_MS[0]);
+    await first.renewal.idle();
+    const thirdAt = T0 + USER_AUTH_BACKOFF_MS[0] + USER_AUTH_BACKOFF_MS[1];
+    first.clock.advanceTo(thirdAt);
+    await first.renewal.idle();
+
+    const guardedNext = thirdAt + Math.floor((Date.parse(refreshExpiresAt) - thirdAt) / 2);
+    const stoppedState = JSON.parse(await readFile(first.statePath, 'utf8'));
+    expect(stoppedState.consecutiveTransientFailures).toBe(3);
+    expect(stoppedState.nextAttemptAt).toBe(guardedNext);
+    expect(first.clock.pendingAt()).toEqual([guardedNext]);
+    first.renewal.stop();
+
+    const restartClock = new ManualClock(thirdAt + 15 * 60 * 1000);
+    const restartExec = makeExec();
+    const restarted = createUserAuthRenewal({
+      profile: 'claude',
+      rootDir: first.dir,
+      statePath: first.statePath,
+      exec: restartExec.exec,
+      now: restartClock.now,
+      setTimeout: restartClock.setTimeout,
+      clearTimeout: restartClock.clearTimeout,
+    });
+    await restarted.start();
+    await restarted.idle();
+    expect(restartExec.calls).toHaveLength(0);
+    expect(restartClock.pendingAt()).toEqual([guardedNext]);
+    restarted.stop();
+
+    const legacyExec = makeExec();
+    const legacy = await componentHarness({
+      exec: legacyExec.exec,
+      state: {
+        schemaVersion: 1,
+        lastAttemptAt: T0,
+        consecutiveTransientFailures: 1,
+        nextAttemptAt: 'invalid',
+      },
+    });
+    await legacy.renewal.start();
+    await legacy.renewal.idle();
+    expect(legacyExec.calls).toHaveLength(0);
+    expect(legacy.clock.pendingAt()).toEqual([T0 + USER_AUTH_BACKOFF_MS[0]]);
+    legacy.renewal.stop();
+  });
+
   it('makes no verify call for never-authorized profiles and logs skipped', async () => {
     const logs = captureUserAuthLogs();
     const { exec, calls } = stubExec(() => ({
@@ -882,6 +1015,34 @@ describe('background authorization renewal component', () => {
     stopped.renewal.stop();
   });
 
+  it('re-arms the wall-clock deadline and runs an overdue check after host suspend', async () => {
+    captureUserAuthLogs();
+    const { exec, calls } = stubExec((args) =>
+      isVerifyCall(args)
+        ? { code: 0, stdout: statusJson({ ...usableUser, verified: true }) }
+        : { code: 0, stdout: statusJson(usableUser) },
+    );
+    const h = await componentHarness({ exec });
+    await h.renewal.start();
+    await h.renewal.idle();
+    expect(calls).toHaveLength(2);
+    const interval = userAuthRenewalIntervalMs('claude');
+    expect(h.clock.pendingAt()).toEqual([T0 + interval]);
+
+    // Linux suspend: wall clock advances while the Node timer does not fire.
+    h.clock.nowMs = T0 + 25 * HOUR_MS;
+    h.renewal.resume();
+    await h.renewal.idle();
+
+    expect(calls).toHaveLength(4);
+    expect(calls.slice(2).map((c) => c.args)).toEqual([
+      ['auth', 'status', '--json'],
+      ['auth', 'status', '--json', '--verify'],
+    ]);
+    expect(h.clock.pendingAt()).toEqual([T0 + 25 * HOUR_MS + interval]);
+    h.renewal.stop();
+  });
+
   it('cancels an armed timer on stop', async () => {
     const { exec, calls } = stubExec((args) =>
       isVerifyCall(args)
@@ -1105,6 +1266,68 @@ describe('background authorization renewal component', () => {
     h.renewal.stop();
   });
 
+  it('serializes handover to a replacement component so a failure notice is sent once', async () => {
+    captureUserAuthLogs();
+    let notifyEnteredResolve!: () => void;
+    const notifyEntered = new Promise<void>((resolve) => {
+      notifyEnteredResolve = resolve;
+    });
+    let releaseNotifyResolve!: () => void;
+    const notifyGate = new Promise<void>((resolve) => {
+      releaseNotifyResolve = resolve;
+    });
+    const failure = {
+      status: 'missing',
+      available: false,
+      tokenStatus: 'expired',
+      openId: 'ou_owner',
+    };
+    const firstExec = stubExec(() => ({ code: 0, stdout: statusJson(failure) }));
+    const firstNotify = vi.fn(async () => {
+      notifyEnteredResolve();
+      await notifyGate;
+      return true;
+    });
+    const first = await componentHarness({ exec: firstExec.exec, notifyOwner: firstNotify });
+    await first.renewal.start();
+    await notifyEntered;
+
+    const secondClock = new ManualClock(T0 + 60_000);
+    const secondExec = stubExec(() => ({ code: 0, stdout: statusJson(failure) }));
+    const secondNotify = vi.fn(async () => true);
+    const second = createUserAuthRenewal({
+      profile: 'claude',
+      rootDir: first.dir,
+      statePath: first.statePath,
+      exec: secondExec.exec,
+      now: secondClock.now,
+      setTimeout: secondClock.setTimeout,
+      clearTimeout: secondClock.clearTimeout,
+      notifyOwner: secondNotify,
+    });
+    let secondStarted = false;
+    const secondStarting = second.start().then(() => {
+      secondStarted = true;
+    });
+    await Promise.resolve();
+    expect(secondStarted).toBe(false);
+    expect(secondExec.calls).toHaveLength(0);
+    expect(secondNotify).not.toHaveBeenCalled();
+
+    releaseNotifyResolve();
+    await secondStarting;
+    await second.idle();
+    expect(firstNotify).toHaveBeenCalledTimes(1);
+    expect(secondNotify).not.toHaveBeenCalled();
+    expect(secondExec.calls).toHaveLength(0);
+    const state = JSON.parse(await readFile(first.statePath, 'utf8'));
+    expect(state.lastNotifiedEpisodeKey).toBe('reauth');
+    expect(state.lastAttemptAt).toBe(T0);
+    expect(secondClock.pendingAt()).toEqual([T0 + userAuthRenewalIntervalMs('claude')]);
+    first.renewal.stop();
+    second.stop();
+  });
+
   it('does not notify again after a process restart on the same failure episode', async () => {
     captureUserAuthLogs();
     const user = {
@@ -1134,9 +1357,14 @@ describe('background authorization renewal component', () => {
       clearTimeout: restartedClock.clearTimeout,
       notifyOwner: secondNotifier,
     });
+    const interval = userAuthRenewalIntervalMs('claude');
     await second.start();
     await second.idle();
 
+    expect(secondExec.calls).toHaveLength(0);
+    expect(restartedClock.pendingAt()).toEqual([T0 + interval]);
+    restartedClock.advanceTo(T0 + interval);
+    await second.idle();
     expect(secondExec.calls.map((c) => c.args)).toEqual([['auth', 'status', '--json']]);
     expect(secondNotifier).not.toHaveBeenCalled();
     second.stop();

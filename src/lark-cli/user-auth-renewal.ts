@@ -1,6 +1,7 @@
 import { log } from '../core/logger';
 import * as atomicWrite from '../platform/atomic-write';
 import { readFile } from 'node:fs/promises';
+import { resolve as resolvePath } from 'node:path';
 import {
   classifyCliAuthFailure,
   defaultLarkCliExec,
@@ -207,6 +208,8 @@ export interface UserAuthRenewalState {
   schemaVersion: 1;
   lastAttemptAt?: number;
   lastSuccessAt?: number;
+  /** Absolute wall-clock time of the next scheduled check, including expiry guards. */
+  nextAttemptAt?: number;
   consecutiveTransientFailures: number;
   lastNotifiedEpisodeKey?: string;
 }
@@ -232,6 +235,10 @@ export interface UserAuthRenewal {
   start(): Promise<void>;
   stop(): void;
   idle(): Promise<void>;
+  /** Wait for state writes already queued during connection teardown. */
+  flush(): Promise<void>;
+  /** Link recovered or host woke: re-evaluate the wall-clock next-check deadline. */
+  resume(): void;
   /** Console authorization succeeded: reset failure state and schedule a check now. */
   reauthorized(): Promise<void>;
 }
@@ -279,6 +286,9 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
   private writable = true;
   private started = false;
   private stopped = false;
+  private retired = false;
+  private nextAttemptAt: number | undefined;
+  private readonly registrationKey: string;
   private authorizationEpoch = 0;
   private pendingKick = false;
   private inFlight: Promise<void> | undefined;
@@ -292,6 +302,7 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
       ? { profile: deps.profile, rootDir: deps.rootDir }
       : { profile: deps.profile };
     this.statePath = deps.statePath;
+    this.registrationKey = `${resolvePath(deps.statePath)}\u0000${deps.profile}`;
     this.exec = deps.exec ?? defaultLarkCliExec;
     this.now = deps.now ?? Date.now;
     this.setTimeoutFn = deps.setTimeout ?? ((fn, delayMs) => setTimeout(fn, delayMs));
@@ -303,16 +314,33 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     if (this.started) return;
     this.started = true;
     this.stopped = false;
+    this.retired = false;
+    for (;;) {
+      const previous = activeRenewals.get(this.registrationKey);
+      if (!previous || previous === this) break;
+      await previous.retireForHandover();
+      if (this.stopped) return;
+    }
+    activeRenewals.set(this.registrationKey, this);
     try {
       await this.loadState();
-      if (this.stopped) return;
+      if (this.stopped || this.retired) return;
       const now = this.now();
+      const scheduled = this.state.nextAttemptAt;
+      if (scheduled !== undefined) {
+        if (scheduled <= now) {
+          this.kick();
+          return;
+        }
+        this.armUntil(scheduled);
+        return;
+      }
       const interval = userAuthRenewalIntervalMs(this.profile);
       const failures = this.state.consecutiveTransientFailures;
       if (failures > 0 && this.state.lastAttemptAt !== undefined) {
         const retryAt = this.state.lastAttemptAt + this.backoffDelay(failures);
         if (retryAt > now) {
-          this.arm(retryAt - now);
+          this.armUntil(retryAt);
           return;
         }
         this.kick();
@@ -323,20 +351,43 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
         this.kick();
         return;
       }
-      const remaining = Math.max(0, Math.min(interval, lastSuccess + interval - now));
-      this.arm(remaining);
+      this.armUntil(lastSuccess + interval);
     } catch (error) {
-      if (!this.stopped) await this.handleUnexpected(error);
+      if (!this.stopped && !this.retired) await this.handleUnexpected(error);
     }
   }
 
   stop(): void {
     this.stopped = true;
     this.clearTimer();
+    this.nextAttemptAt = undefined;
+    const key = this.registrationKey;
+    if (activeRenewals.get(key) === this) {
+      void this.idle()
+        .finally(() => {
+          if (activeRenewals.get(key) === this) activeRenewals.delete(key);
+        })
+        .catch(() => {});
+    }
   }
 
   async idle(): Promise<void> {
     while (this.inFlight) await this.inFlight;
+    await this.writeQueue;
+  }
+
+  async flush(): Promise<void> {
+    await this.writeQueue;
+  }
+
+  private async retireForHandover(): Promise<void> {
+    this.retired = true;
+    this.pendingKick = false;
+    this.clearTimer();
+    await this.idle();
+    if (activeRenewals.get(this.registrationKey) === this) {
+      activeRenewals.delete(this.registrationKey);
+    }
   }
 
   /**
@@ -345,15 +396,21 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
    * immediate check so recovery does not wait for the next interval.
    */
   async reauthorized(): Promise<void> {
+    const active = activeRenewals.get(this.registrationKey);
+    if (active && active !== this) {
+      await active.reauthorized();
+      return;
+    }
     this.authorizationEpoch += 1;
     this.clearTimer();
+    this.nextAttemptAt = undefined;
     this.pendingKick = false;
     this.state = emptyState();
     if (this.writable) {
       const now = this.safeNow();
       await this.persist('ok', now + userAuthRenewalIntervalMs(this.profile));
     }
-    if (this.stopped || !this.started) return;
+    if (this.stopped || this.retired || !this.started) return;
     if (this.inFlight) {
       this.pendingKick = true;
       return;
@@ -385,6 +442,7 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     const state = emptyState();
     if (isFiniteTimestamp(parsed.lastAttemptAt)) state.lastAttemptAt = parsed.lastAttemptAt;
     if (isFiniteTimestamp(parsed.lastSuccessAt)) state.lastSuccessAt = parsed.lastSuccessAt;
+    if (isFiniteTimestamp(parsed.nextAttemptAt)) state.nextAttemptAt = parsed.nextAttemptAt;
     if (
       typeof parsed.consecutiveTransientFailures === 'number' &&
       Number.isFinite(parsed.consecutiveTransientFailures) &&
@@ -399,7 +457,7 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
   }
 
   private kick(): void {
-    if (this.stopped || this.inFlight) return;
+    if (this.stopped || this.retired || this.inFlight) return;
     const epoch = this.authorizationEpoch;
     const task = (async () => {
       try {
@@ -410,7 +468,7 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     })();
     const tracked = task.finally(() => {
       if (this.inFlight === tracked) this.inFlight = undefined;
-      if (this.pendingKick && !this.stopped) {
+      if (this.pendingKick && !this.stopped && !this.retired) {
         this.pendingKick = false;
         this.kick();
       }
@@ -466,6 +524,7 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     const nextAt = at + this.guardDelay(interval, at, refreshExpiresAt);
     this.state.lastAttemptAt = at;
     this.state.consecutiveTransientFailures = 0;
+    this.state.nextAttemptAt = nextAt;
     if (outcome === 'ok') {
       this.state.lastSuccessAt = at;
       delete this.state.lastNotifiedEpisodeKey;
@@ -530,6 +589,7 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     this.state.consecutiveTransientFailures = failures;
     const delay = this.guardDelay(this.backoffDelay(failures), at, refreshExpiresAt);
     const nextAt = at + delay;
+    this.state.nextAttemptAt = nextAt;
     this.warnShortValidity(at, refreshExpiresAt, 'transient', nextAt);
     this.logEvent('warn', 'retry-scheduled', 'transient', nextAt);
     await this.persist('transient', nextAt);
@@ -592,6 +652,7 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
       schemaVersion: USER_AUTH_RENEWAL_STATE_SCHEMA_VERSION,
       ...(this.state.lastAttemptAt !== undefined ? { lastAttemptAt: this.state.lastAttemptAt } : {}),
       ...(this.state.lastSuccessAt !== undefined ? { lastSuccessAt: this.state.lastSuccessAt } : {}),
+      ...(this.state.nextAttemptAt !== undefined ? { nextAttemptAt: this.state.nextAttemptAt } : {}),
       consecutiveTransientFailures: this.state.consecutiveTransientFailures,
       ...(this.state.lastNotifiedEpisodeKey !== undefined
         ? { lastNotifiedEpisodeKey: this.state.lastNotifiedEpisodeKey }
@@ -635,6 +696,7 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     this.state.lastAttemptAt = at;
     this.state.consecutiveTransientFailures = failures;
     const nextAt = at + this.backoffDelay(failures);
+    this.state.nextAttemptAt = nextAt;
     const message = error instanceof Error ? error.message : String(error);
     try {
       log.warn('user-auth', 'error', {
@@ -654,15 +716,29 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     }
   }
 
+  resume(): void {
+    if (!this.started || this.stopped || this.retired) return;
+    const scheduled = this.nextAttemptAt;
+    if (scheduled === undefined) return;
+    const now = this.now();
+    if (scheduled <= now) {
+      this.clearTimer();
+      this.kick();
+      return;
+    }
+    this.armUntil(scheduled);
+  }
+
   private armUntil(nextAt: number): void {
-    if (this.stopped) return;
+    if (this.stopped || this.retired) return;
+    this.nextAttemptAt = nextAt;
     let delay = nextAt - this.now();
     if (!Number.isFinite(delay) || delay < 0) delay = 0;
     this.arm(delay);
   }
 
   private arm(delayMs: number): void {
-    if (this.stopped) return;
+    if (this.stopped || this.retired) return;
     this.clearTimer();
     const handle = this.setTimeoutFn(() => {
       this.timerArmed = false;
@@ -682,6 +758,9 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     this.timer = undefined;
   }
 }
+
+/** In-process owner per profile state file, so reconnects hand over serially. */
+const activeRenewals = new Map<string, BackgroundUserAuthRenewal>();
 
 /**
  * Reset the persisted renewal record for a profile whose renewal component is

@@ -4,7 +4,10 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { LarkCliExec } from '../../../src/lark-cli/user-im';
-import { userAuthRenewalIntervalMs } from '../../../src/lark-cli/user-auth-renewal';
+import {
+  userAuthRenewalIntervalMs,
+  type UserAuthRenewalOverrides,
+} from '../../../src/lark-cli/user-auth-renewal';
 import { createRecordingLarkChannel, type RecordingLarkChannel } from '../../helpers/recording-lark-channel';
 import { writeVersionExecutable } from '../../helpers/fake-executable';
 import { createDefaultProfileConfig } from '../../../src/config/profile-schema';
@@ -23,7 +26,7 @@ vi.mock('@larksuite/channel', async (importOriginal) => ({
   },
 }));
 
-import { startChannel } from '../../../src/bot/channel';
+import { startChannel, type BridgeChannel } from '../../../src/bot/channel';
 
 const HOUR_MS = 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 11, 17, 10, 0, 0);
@@ -152,17 +155,26 @@ async function setupLifecycleFixture(exec: LarkCliExec) {
   profile.agent.binaryPath = binary;
   profile.workspaces.default = root;
   await saveRootConfig(createRootConfig('test', profile), paths.configFile);
-  const makeSupervisor = (clock: ManualClock) => {
+  const makeSupervisor = (
+    clock: ManualClock,
+    overrides: UserAuthRenewalOverrides = {},
+    onBridge?: (bridge: BridgeChannel) => void,
+  ) => {
     const supervisor = new Supervisor({
       configPath: paths.configFile,
       rootDir: root,
       runPreflight: false,
-      startChannelFn: (deps) => startChannel(deps),
+      startChannelFn: async (deps) => {
+        const bridge = await startChannel(deps);
+        onBridge?.(bridge);
+        return bridge;
+      },
       userAuthRenewal: {
         exec,
         now: clock.now,
         setTimeout: clock.setTimeout,
         clearTimeout: clock.clearTimeout,
+        ...overrides,
       },
     });
     cleanups.push(() => supervisor.shutdown());
@@ -305,12 +317,112 @@ it('notifies the bot owner by direct message once per definitive failure episode
   });
   sdkMock.channels.set('cli_lifecycle', secondChannel);
   await restarted.startProfile('test');
+  expect(execCalls).toHaveLength(2);
+  expect(restartClock.pendingAt()).toEqual([T0 + 2 * interval]);
+  expect(secondChannel.callLog.filter((call) => call.op === 'send')).toHaveLength(0);
+  restartClock.advanceTo(T0 + 2 * interval);
   await waitFor(async () => {
     const state = JSON.parse(await readFile(fixture.paths.userAuthRenewalStateFile, 'utf8'));
-    expect(state.lastAttemptAt).toBe(T0 + interval + 60_000);
+    expect(state.lastAttemptAt).toBe(T0 + 2 * interval);
   });
+  expect(execCalls).toHaveLength(3);
   expect(secondChannel.callLog.filter((call) => call.op === 'send')).toHaveLength(0);
   expect(execCalls.filter((args) => args.includes('--verify'))).toEqual([]);
+});
+
+it('serializes a reconnect handover while a definitive-failure notice is in flight', async () => {
+  const clock = new ManualClock(T0);
+  const execCalls: string[][] = [];
+  const exec: LarkCliExec = async (args) => {
+    execCalls.push(args);
+    if (args.includes('--verify')) {
+      return { code: 0, stdout: authStatusJson({ ...freshUser, verified: true }), stderr: '', timedOut: false };
+    }
+    return { code: 0, stdout: authStatusJson(expiredUser), stderr: '', timedOut: false };
+  };
+  let notifyEnteredResolve!: () => void;
+  const notifyEntered = new Promise<void>((resolve) => {
+    notifyEnteredResolve = resolve;
+  });
+  let releaseNotifyResolve!: () => void;
+  const notifyGate = new Promise<void>((resolve) => {
+    releaseNotifyResolve = resolve;
+  });
+  const notifyOwner = vi.fn(async () => {
+    notifyEnteredResolve();
+    await notifyGate;
+    return true;
+  });
+  const fixture = await setupLifecycleFixture(exec);
+  sdkMock.channels.set(
+    'cli_lifecycle',
+    createRecordingLarkChannel({ botIdentity: { openId: 'ou_bot', name: 'Lifecycle Bot' } }),
+  );
+  const supervisor = fixture.makeSupervisor(clock, { notifyOwner });
+
+  await supervisor.startProfile('test');
+  await notifyEntered;
+  expect(notifyOwner).toHaveBeenCalledTimes(1);
+
+  const replacement = createRecordingLarkChannel({
+    botIdentity: { openId: 'ou_bot', name: 'Lifecycle Bot' },
+  });
+  sdkMock.channels.set('cli_lifecycle', replacement);
+  let restarted = false;
+  const restarting = supervisor.restartProfile('test').then(() => {
+    restarted = true;
+  });
+  await waitFor(() => {
+    expect(replacement.handlers.message).toBeDefined();
+  });
+  expect(restarted).toBe(false);
+
+  releaseNotifyResolve();
+  await restarting;
+  await waitFor(async () => {
+    const state = JSON.parse(await readFile(fixture.paths.userAuthRenewalStateFile, 'utf8'));
+    expect(state.lastNotifiedEpisodeKey).toBe('reauth');
+    expect(state.nextAttemptAt).toBe(T0 + userAuthRenewalIntervalMs('test'));
+  });
+  expect(notifyOwner).toHaveBeenCalledTimes(1);
+  expect(execCalls.filter((args) => args.includes('--verify'))).toEqual([]);
+  expect(clock.pendingAt()).toEqual([T0 + userAuthRenewalIntervalMs('test')]);
+});
+
+it('resumes an overdue renewal check when the link recovers after host suspend', async () => {
+  const clock = new ManualClock(T0);
+  const calls: string[][] = [];
+  const exec: LarkCliExec = async (args) => {
+    calls.push(args);
+    if (args.includes('--verify')) {
+      return { code: 0, stdout: authStatusJson({ ...freshUser, verified: true }), stderr: '', timedOut: false };
+    }
+    return { code: 0, stdout: authStatusJson(freshUser), stderr: '', timedOut: false };
+  };
+  const fixture = await setupLifecycleFixture(exec);
+  sdkMock.channels.set(
+    'cli_lifecycle',
+    createRecordingLarkChannel({ botIdentity: { openId: 'ou_bot', name: 'Lifecycle Bot' } }),
+  );
+  let bridge: BridgeChannel | undefined;
+  const supervisor = fixture.makeSupervisor(clock, {}, (next) => {
+    bridge = next;
+  });
+
+  await supervisor.startProfile('test');
+  await waitFor(() => {
+    expect(calls).toHaveLength(2);
+  });
+  const interval = userAuthRenewalIntervalMs('test');
+  expect(clock.pendingAt()).toEqual([T0 + interval]);
+
+  // Linux suspend: wall clock advances past the deadline while timers do not fire.
+  clock.nowMs = T0 + interval + HOUR_MS;
+  await bridge!.recover();
+  await waitFor(() => {
+    expect(calls).toHaveLength(4);
+  });
+  expect(clock.pendingAt()).toEqual([clock.nowMs + interval]);
 });
 
 it('logs an unresolved bot owner on a definitive failure without sending messages or crashing', async () => {

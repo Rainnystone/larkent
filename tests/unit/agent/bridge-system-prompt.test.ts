@@ -109,6 +109,9 @@ describe('bridge system prompt human authorization guidance', () => {
     expect(BRIDGE_SYSTEM_PROMPT).toContain('只有确定失败');
     expect(BRIDGE_SYSTEM_PROMPT).toContain('缺少 scope');
     expect(BRIDGE_SYSTEM_PROMPT).toContain('只申请缺少的权限并保留已授权的 scope');
+    expect(BRIDGE_SYSTEM_PROMPT).toContain('替换当前 profile 已存的授权');
+    expect(BRIDGE_SYSTEM_PROMPT).toContain('identities.user.scope');
+    expect(BRIDGE_SYSTEM_PROMPT).toContain('去重合并成完整列表');
   });
 
   it('keeps the needs_refresh guidance in the human-session prompt only', () => {
