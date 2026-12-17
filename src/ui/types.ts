@@ -26,6 +26,8 @@ export interface UiSupervisor {
   startProfile(profile: string): Promise<void>;
   stopProfile(profile: string): Promise<void>;
   restartProfile(profile: string): Promise<void>;
+  /** A console authorization succeeded: reset renewal state and nudge online renewal. */
+  userAuthCompleted?(profile: string): Promise<void>;
 }
 
 /** Everything the console server needs from the supervisor host. */

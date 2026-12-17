@@ -152,6 +152,9 @@ describe('console user authorization flow', () => {
     expect(source).toContain('classifyChatFailure');
     expect(source).toContain('authPromptStatus');
     expect(source).toContain('toast.warning(');
+    expect(source).toContain('status.needsReauth');
+    expect(source).toContain('你的飞书授权已过期或被撤销，请重新授权。');
+    expect(source).toContain('status.needsReauth ? "重新授权"');
     expect(source).not.toContain('refreshExpiresAt');
     expect(source).not.toContain('expiresAt');
     expect(source).not.toMatch(/待刷新|刷新授权|手动刷新/);

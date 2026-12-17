@@ -247,7 +247,13 @@ async function route(
     const body = (await readJsonBody(req)) as { profile?: string; deviceCode?: string };
     const profile = body.profile ?? (await readActiveProfile(deps.rootDir));
     if (!profile) throw new HttpError(400, 'profile is required');
-    sendJson(res, 200, await userLoginComplete(profile, deps.rootDir, body));
+    const result = await userLoginComplete(profile, deps.rootDir, body);
+    try {
+      await sup.userAuthCompleted?.(profile);
+    } catch (err) {
+      log.warn('ui', 'user-auth-renewal-reset-failed', { profile, err: String(err) });
+    }
+    sendJson(res, 200, result);
     return;
   }
   if (path === '/api/user-chats' && g) {

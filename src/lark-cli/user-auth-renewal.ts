@@ -28,6 +28,32 @@ export const USER_AUTH_VERIFY_TIMEOUT_MS = 30_000;
 export const USER_AUTH_SHORT_VALIDITY_MULTIPLIER = 3;
 
 export type UserAuthOutcome = 'ok' | 'reauth' | 'no_refresh_token' | 'transient';
+export type DefinitiveUserAuthOutcome = 'reauth' | 'no_refresh_token';
+
+export interface UserAuthOwnerNotice {
+  profile: string;
+  outcome: DefinitiveUserAuthOutcome;
+  message: string;
+}
+
+/** Delivers one owner direct message; false means no owner was resolved. */
+export type UserAuthOwnerNotifier = (
+  notice: UserAuthOwnerNotice,
+) => Promise<boolean | void> | boolean | void;
+
+/** Actionable owner-facing text for a definitive failure; never includes token material. */
+export function formatUserAuthOwnerMessage(
+  profile: string,
+  outcome: DefinitiveUserAuthOutcome,
+): string {
+  if (outcome === 'no_refresh_token') {
+    return (
+      `飞书用户身份授权缺少 refresh_token（profile：${profile}），当前授权到期后无法自动续期。` +
+      '请在飞书开发者后台开启「Refresh user_access_token」并发布应用版本，然后在 larkent 控制台重新授权。'
+    );
+  }
+  return `飞书用户身份授权已失效（profile：${profile}），需要重新授权后才能恢复自动续期。请在 larkent 控制台「我的群」中重新授权。`;
+}
 
 export interface RenewalCheckResult {
   outcome: UserAuthOutcome;
@@ -193,17 +219,21 @@ export interface UserAuthRenewalDeps {
   now?: () => number;
   setTimeout?: (fn: () => void, delayMs: number) => unknown;
   clearTimeout?: (id: unknown) => void;
+  /** Existing owner DM path; returning false means the bot owner could not be resolved. */
+  notifyOwner?: UserAuthOwnerNotifier;
 }
 
 export type UserAuthRenewalOverrides = Pick<
   UserAuthRenewalDeps,
-  'exec' | 'now' | 'setTimeout' | 'clearTimeout'
+  'exec' | 'now' | 'setTimeout' | 'clearTimeout' | 'notifyOwner'
 >;
 
 export interface UserAuthRenewal {
   start(): Promise<void>;
   stop(): void;
   idle(): Promise<void>;
+  /** Console authorization succeeded: reset failure state and schedule a check now. */
+  reauthorized(): Promise<void>;
 }
 
 type LogOutcome = UserAuthOutcome | 'not_authorized';
@@ -217,6 +247,12 @@ const SETTLE_LOGS: Record<SettledOutcome, { level: 'info' | 'warn'; event: strin
 
 function emptyState(): UserAuthRenewalState {
   return { schemaVersion: USER_AUTH_RENEWAL_STATE_SCHEMA_VERSION, consecutiveTransientFailures: 0 };
+}
+
+function isNewerStateSchema(parsed: Record<string, unknown>): boolean {
+  return (
+    typeof parsed.schemaVersion === 'number' && parsed.schemaVersion > USER_AUTH_RENEWAL_STATE_SCHEMA_VERSION
+  );
 }
 
 function isFiniteTimestamp(value: unknown): value is number {
@@ -237,14 +273,18 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
   private readonly now: () => number;
   private readonly setTimeoutFn: (fn: () => void, delayMs: number) => unknown;
   private readonly clearTimeoutFn: (id: unknown) => void;
+  private readonly notifyOwner: UserAuthOwnerNotifier | undefined;
 
   private state: UserAuthRenewalState = emptyState();
   private writable = true;
   private started = false;
   private stopped = false;
+  private authorizationEpoch = 0;
+  private pendingKick = false;
   private inFlight: Promise<void> | undefined;
   private timer: unknown;
   private timerArmed = false;
+  private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(deps: UserAuthRenewalDeps) {
     this.profile = deps.profile;
@@ -256,6 +296,7 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     this.now = deps.now ?? Date.now;
     this.setTimeoutFn = deps.setTimeout ?? ((fn, delayMs) => setTimeout(fn, delayMs));
     this.clearTimeoutFn = deps.clearTimeout ?? ((id) => clearTimeout(id as NodeJS.Timeout));
+    this.notifyOwner = deps.notifyOwner;
   }
 
   async start(): Promise<void> {
@@ -298,6 +339,28 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     while (this.inFlight) await this.inFlight;
   }
 
+  /**
+   * A console authorization just succeeded. Clear the failure episode and
+   * cadence state, drop any stale in-flight tick result, and schedule an
+   * immediate check so recovery does not wait for the next interval.
+   */
+  async reauthorized(): Promise<void> {
+    this.authorizationEpoch += 1;
+    this.clearTimer();
+    this.pendingKick = false;
+    this.state = emptyState();
+    if (this.writable) {
+      const now = this.safeNow();
+      await this.persist('ok', now + userAuthRenewalIntervalMs(this.profile));
+    }
+    if (this.stopped || !this.started) return;
+    if (this.inFlight) {
+      this.pendingKick = true;
+      return;
+    }
+    this.kick();
+  }
+
   private async loadState(): Promise<void> {
     this.state = emptyState();
     this.writable = true;
@@ -314,7 +377,7 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
       return;
     }
     if (!isRecord(parsed)) return;
-    if (typeof parsed.schemaVersion === 'number' && parsed.schemaVersion > USER_AUTH_RENEWAL_STATE_SCHEMA_VERSION) {
+    if (isNewerStateSchema(parsed)) {
       this.writable = false;
       return;
     }
@@ -337,50 +400,59 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
 
   private kick(): void {
     if (this.stopped || this.inFlight) return;
+    const epoch = this.authorizationEpoch;
     const task = (async () => {
       try {
-        await this.runTick();
+        await this.runTick(epoch);
       } catch (error) {
-        if (!this.stopped) await this.handleUnexpected(error);
+        if (!this.stopped && epoch === this.authorizationEpoch) await this.handleUnexpected(error);
       }
     })();
     const tracked = task.finally(() => {
       if (this.inFlight === tracked) this.inFlight = undefined;
+      if (this.pendingKick && !this.stopped) {
+        this.pendingKick = false;
+        this.kick();
+      }
     });
     this.inFlight = tracked;
   }
 
-  private async runTick(): Promise<void> {
+  private cancelled(epoch: number): boolean {
+    return this.stopped || epoch !== this.authorizationEpoch;
+  }
+
+  private async runTick(epoch: number): Promise<void> {
     const now = this.now();
     const local = await readLocalUserAuth(this.ctx, this.exec);
-    if (this.stopped) return;
+    if (this.cancelled(epoch)) return;
 
     if (local.state === 'transient') {
-      await this.finishTransient(now, local.refreshExpiresAt);
+      await this.finishTransient(now, local.refreshExpiresAt, epoch);
       return;
     }
     if (local.state === 'not_authorized') {
-      await this.settle('not_authorized', now, undefined);
+      await this.settle('not_authorized', now, undefined, epoch);
       return;
     }
     if (local.state === 'reauth') {
-      await this.settle('reauth', now, local.refreshExpiresAt);
+      await this.settle('reauth', now, local.refreshExpiresAt, epoch);
       return;
     }
     if (local.state === 'no_refresh_token') {
-      await this.settle('no_refresh_token', now, local.refreshExpiresAt);
+      await this.settle('no_refresh_token', now, local.refreshExpiresAt, epoch);
       return;
     }
 
     const result = await verifyUserAuth(this.ctx, this.exec);
-    if (this.stopped) return;
+    if (this.cancelled(epoch)) return;
     const at = this.now();
     const observedRefresh = minDefined(local.refreshExpiresAt, result.refreshExpiresAt);
     if (result.outcome === 'transient') {
-      await this.finishTransient(at, observedRefresh);
+      await this.finishTransient(at, observedRefresh, epoch);
       return;
     }
-    await this.settle(result.outcome, at, observedRefresh);
+    await this.settle(result.outcome, at, observedRefresh, epoch);
   }
 
   /** Record a non-transient tick, log it, persist state, and arm the next check. */
@@ -388,6 +460,7 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     outcome: SettledOutcome,
     at: number,
     refreshExpiresAt: number | undefined,
+    epoch: number,
   ): Promise<void> {
     const interval = userAuthRenewalIntervalMs(this.profile);
     const nextAt = at + this.guardDelay(interval, at, refreshExpiresAt);
@@ -400,11 +473,58 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     this.warnShortValidity(at, refreshExpiresAt, outcome, nextAt);
     const { level, event } = SETTLE_LOGS[outcome];
     this.logEvent(level, event, outcome, nextAt);
+    if (outcome === 'reauth' || outcome === 'no_refresh_token') {
+      await this.notifyDefinitiveFailure(outcome, nextAt, epoch);
+      if (this.cancelled(epoch)) return;
+    }
     await this.persist(outcome, nextAt);
+    if (this.cancelled(epoch)) return;
     this.armUntil(nextAt);
   }
 
-  private async finishTransient(at: number, refreshExpiresAt: number | undefined): Promise<void> {
+  /**
+   * Definitive failures notify the bot owner once per episode. The episode key
+   * is persisted only after delivery; an unresolved owner or send failure logs
+   * and leaves the console entry as the fallback without crashing the tick.
+   */
+  private async notifyDefinitiveFailure(
+    outcome: DefinitiveUserAuthOutcome,
+    nextAttemptAt: number,
+    epoch: number,
+  ): Promise<void> {
+    if (!this.notifyOwner) return;
+    const episodeKey = outcome;
+    if (this.state.lastNotifiedEpisodeKey === episodeKey) return;
+    const message = formatUserAuthOwnerMessage(this.profile, outcome);
+    const fields = {
+      profile: this.profile,
+      outcome,
+      nextAttemptAt: new Date(nextAttemptAt).toISOString(),
+    };
+    let delivered: boolean | void;
+    try {
+      delivered = await this.notifyOwner({ profile: this.profile, outcome, message });
+    } catch (error) {
+      if (this.cancelled(epoch)) return;
+      log.warn('user-auth', 'notify-failed', {
+        ...fields,
+        err: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    if (this.cancelled(epoch)) return;
+    if (delivered === false) {
+      log.warn('user-auth', 'owner-unresolved', fields);
+      return;
+    }
+    this.state.lastNotifiedEpisodeKey = episodeKey;
+  }
+
+  private async finishTransient(
+    at: number,
+    refreshExpiresAt: number | undefined,
+    epoch: number,
+  ): Promise<void> {
     const failures = this.state.consecutiveTransientFailures + 1;
     this.state.lastAttemptAt = at;
     this.state.consecutiveTransientFailures = failures;
@@ -413,6 +533,7 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     this.warnShortValidity(at, refreshExpiresAt, 'transient', nextAt);
     this.logEvent('warn', 'retry-scheduled', 'transient', nextAt);
     await this.persist('transient', nextAt);
+    if (this.cancelled(epoch)) return;
     this.armUntil(nextAt);
   }
 
@@ -461,8 +582,12 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     else log.warn('user-auth', event, fields);
   }
 
-  private async persist(outcome: LogOutcome, nextAttemptAt: number): Promise<void> {
-    if (!this.writable) return;
+  /**
+   * Persist one state snapshot, serialized with earlier writes so a stale tick
+   * cannot overwrite a re-authorization reset that was queued after it.
+   */
+  private persist(outcome: LogOutcome, nextAttemptAt: number): Promise<void> {
+    if (!this.writable) return Promise.resolve();
     const document: UserAuthRenewalState = {
       schemaVersion: USER_AUTH_RENEWAL_STATE_SCHEMA_VERSION,
       ...(this.state.lastAttemptAt !== undefined ? { lastAttemptAt: this.state.lastAttemptAt } : {}),
@@ -472,6 +597,16 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
         ? { lastNotifiedEpisodeKey: this.state.lastNotifiedEpisodeKey }
         : {}),
     };
+    const run = this.writeQueue.then(() => this.writeStateDocument(document, outcome, nextAttemptAt));
+    this.writeQueue = run;
+    return run;
+  }
+
+  private async writeStateDocument(
+    document: UserAuthRenewalState,
+    outcome: LogOutcome,
+    nextAttemptAt: number,
+  ): Promise<void> {
     try {
       await atomicWrite.writeFileAtomic(this.statePath, `${JSON.stringify(document, null, 2)}\n`, {
         mode: 0o600,
@@ -545,6 +680,33 @@ class BackgroundUserAuthRenewal implements UserAuthRenewal {
     this.clearTimeoutFn(this.timer);
     this.timerArmed = false;
     this.timer = undefined;
+  }
+}
+
+/**
+ * Reset the persisted renewal record for a profile whose renewal component is
+ * not running (console authorization for an offline profile). A newer schema
+ * version is left untouched, matching the component's own write guard.
+ */
+export async function resetUserAuthRenewalState(statePath: string, profile: string): Promise<void> {
+  let existing: unknown;
+  try {
+    existing = JSON.parse(await readFile(statePath, 'utf8'));
+  } catch {
+    existing = undefined;
+  }
+  if (isRecord(existing) && isNewerStateSchema(existing)) return;
+  try {
+    await atomicWrite.writeFileAtomic(statePath, `${JSON.stringify(emptyState(), null, 2)}\n`, {
+      mode: 0o600,
+    });
+  } catch (error) {
+    log.warn('user-auth', 'state-write-failed', {
+      profile,
+      outcome: 'ok',
+      nextAttemptAt: new Date().toISOString(),
+      err: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 

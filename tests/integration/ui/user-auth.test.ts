@@ -16,6 +16,8 @@ let handle: UiServerHandle;
 let rootDir: string;
 let base: string;
 
+let userAuthCompleted: ReturnType<typeof vi.fn>;
+
 function stubSupervisor(): UiSupervisor {
   return {
     isOnline: () => false,
@@ -25,6 +27,7 @@ function stubSupervisor(): UiSupervisor {
     startProfile: async () => {},
     stopProfile: async () => {},
     restartProfile: async () => {},
+    userAuthCompleted,
   };
 }
 
@@ -82,6 +85,7 @@ beforeEach(async () => {
     join(rootDir, 'config.json'),
   );
   await writeActiveProfile(rootDir, 'claude');
+  userAuthCompleted = vi.fn(async () => {});
   handle = await startUiServer({ supervisor: stubSupervisor(), version: 'test', rootDir });
   base = `http://127.0.0.1:${handle.port}`;
 });
@@ -676,7 +680,7 @@ describe('console user authorization with a needs_refresh authorization', () => 
     expect(calls[0]?.args).toEqual(['auth', 'login', '--device-code', 'dev-1', '--json']);
   });
 
-  it('leaves a normal login completion result unchanged', async () => {
+  it('leaves a normal login completion result unchanged and signals renewal reset to the supervisor', async () => {
     await useLarkCli([
       {
         json: {
@@ -692,6 +696,81 @@ describe('console user authorization with a needs_refresh authorization', () => 
     const res = await post('/api/auth/login/complete', { profile: 'claude', deviceCode: 'dev-2' });
     expect(res.status).toBe(200);
     expect(await json(res)).toEqual({ ok: true });
+    expect(userAuthCompleted).toHaveBeenCalledTimes(1);
+    expect(userAuthCompleted).toHaveBeenCalledWith('claude');
+  });
+
+  it('does not signal renewal reset when console login completion does not succeed', async () => {
+    await useLarkCli([
+      {
+        code: 1,
+        stdout: JSON.stringify({ message: 'authorization_pending' }),
+      },
+    ]);
+    const res = await post('/api/auth/login/complete', { profile: 'claude', deviceCode: 'dev-pending' });
+    expect(res.status).toBe(400);
+    expect(userAuthCompleted).not.toHaveBeenCalled();
+  });
+
+  it('reports an explicit expired status with stored authorization metadata as reauth', async () => {
+    const expiredUser = {
+      status: 'expired',
+      available: false,
+      tokenStatus: 'expired',
+      openId: 'ou_owner',
+      userName: 'Owner',
+      scope: 'im:chat:read im:chat.members:write_only',
+      expiresAt: '2026-12-17T10:00:00Z',
+      refreshExpiresAt: '2026-12-24T10:00:00Z',
+      message: 'User identity: expired (refresh token expired)',
+    };
+    const fake = await useLarkCli([{ json: authStatusJson(expiredUser) }]);
+
+    const res = await get('/api/auth/status?profile=claude');
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body).toEqual({
+      loggedIn: false,
+      userName: 'Owner',
+      openId: 'ou_owner',
+      scopes: ['im:chat:read', 'im:chat.members:write_only'],
+      needsReauth: true,
+    });
+    expect(Object.keys(body).sort()).toEqual(['loggedIn', 'needsReauth', 'openId', 'scopes', 'userName']);
+    const calls = await fake.calls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toEqual(['auth', 'status', '--json']);
+  });
+
+  it('keeps a usable no-refresh-token authorization quiet in console status', async () => {
+    const noRefreshUser = {
+      status: 'ready',
+      available: true,
+      tokenStatus: 'valid',
+      openId: 'ou_owner',
+      userName: 'Owner',
+      scope: 'im:chat:read im:chat.members:write_only',
+    };
+    const fake = await useLarkCli([
+      { json: authStatusJson(noRefreshUser) },
+      { json: { data: { has_more: false, chats: [{ chat_id: 'oc_1', name: '产品群' }] } } },
+    ]);
+
+    const res = await get('/api/auth/status?profile=claude');
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body).toEqual({
+      loggedIn: true,
+      userName: 'Owner',
+      openId: 'ou_owner',
+      scopes: ['im:chat:read', 'im:chat.members:write_only'],
+    });
+    expect(body).not.toHaveProperty('needsReauth');
+    const listRes = await get('/api/user-chats?profile=claude');
+    expect(listRes.status).toBe(200);
+    expect(await json(listRes)).toMatchObject({ chats: [{ id: 'oc_1', name: '产品群' }] });
+    const calls = await fake.calls();
+    expect(calls[0]?.args).toEqual(['auth', 'status', '--json']);
   });
 
   it('reports an expired stored authorization as reauth without exposing expiry timestamps', async () => {
