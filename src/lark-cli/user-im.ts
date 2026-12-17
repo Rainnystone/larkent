@@ -18,7 +18,7 @@ export interface UserImContext {
 }
 
 export interface UserAuthStatus {
-  /** User identity is authorized and its token is currently valid. */
+  /** User identity is usable: lark-cli reports it ready, valid, or needs_refresh (refreshed lazily on use). */
   loggedIn: boolean;
   userName?: string;
   openId?: string;
@@ -161,6 +161,25 @@ function findString(obj: unknown, re: RegExp, depth = 0): string | undefined {
   return undefined;
 }
 
+/**
+ * lark-cli reports `needs_refresh` while the access token is inside its
+ * refresh window or already expired but the refresh token is still alive;
+ * lark-cli refreshes lazily on the next `--as user` call, so the authorization
+ * is usable. Only `available: true` with a usable status counts.
+ */
+function isUsableUserAuthorization(user: Record<string, unknown>): boolean {
+  if (user.available !== true) return false;
+  return (
+    user.status === 'ready' ||
+    isUsableTokenStatus(user.tokenStatus) ||
+    isUsableTokenStatus(user.status)
+  );
+}
+
+function isUsableTokenStatus(value: unknown): boolean {
+  return value === 'valid' || value === 'needs_refresh';
+}
+
 export async function getUserAuthStatus(
   ctx: UserImContext,
   exec: LarkCliExec = defaultExec,
@@ -169,8 +188,7 @@ export async function getUserAuthStatus(
   const json = parseJson(r.stdout);
   const user = isRecord(json) && isRecord(json.identities) ? json.identities.user : undefined;
   if (!isRecord(user)) return { loggedIn: false, scopes: [] };
-  const loggedIn =
-    user.available === true && (user.tokenStatus === 'valid' || user.status === 'ready');
+  const loggedIn = isUsableUserAuthorization(user);
   const scopes = typeof user.scope === 'string' ? user.scope.split(/\s+/).filter(Boolean) : [];
   return {
     loggedIn,
