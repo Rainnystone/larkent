@@ -28,6 +28,8 @@ export interface AttachmentPolicyOptions {
   maxBytes: number;
   maxFileBytes: number;
   imageMaxBytes: number;
+  /** Native per-run image cap of the target CLI; unset means no extra cap. */
+  maxImageCount?: number;
 }
 
 const DEFAULT_POLICY: AttachmentPolicyOptions = {
@@ -60,6 +62,7 @@ export function normalizeAttachments(
   const policy = { ...DEFAULT_POLICY, ...options };
   let acceptedCount = 0;
   let acceptedBytes = 0;
+  let acceptedImages = 0;
 
   return candidates.map((candidate) => {
     const base = {
@@ -73,6 +76,13 @@ export function normalizeAttachments(
     if (acceptedCount >= policy.maxCount) {
       return reject(base, 'too-many-attachments');
     }
+    if (
+      candidate.kind === 'image'
+      && policy.maxImageCount !== undefined
+      && acceptedImages >= policy.maxImageCount
+    ) {
+      return reject(base, 'too-many-images');
+    }
     if (candidate.size > policy.maxFileBytes) {
       return reject(base, 'file-too-large');
     }
@@ -85,6 +95,7 @@ export function normalizeAttachments(
 
     acceptedCount++;
     acceptedBytes += candidate.size;
+    if (candidate.kind === 'image') acceptedImages++;
     return { ...base, decision: 'accepted' as const };
   });
 }

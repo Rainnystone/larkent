@@ -382,7 +382,11 @@ async function resumeListing(ctx: UserActionContext, limit: number): Promise<{ c
     ? ctx.sessionCatalog.activeFor(identity)
     : undefined;
   let currentHandle = catalogEntry?.resumeHandle;
-  if (!currentHandle && resumeDescriptor.resume.label === 'session') {
+  if (
+    !currentHandle
+    && resumeDescriptor.resume.label === 'session'
+    && resumeDescriptor.resume.requiresPolicyMatch !== true
+  ) {
     if (identity) {
       currentHandle = ctx.sessions.resumeFor(
         ctx.scope,

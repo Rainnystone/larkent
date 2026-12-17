@@ -7,6 +7,7 @@ import {
   cursorCapability,
   grokCapability,
   kimiCapability,
+  minimaxCodeCapability,
 } from '../../../src/agent/capability';
 import { createDefaultProfileConfig } from '../../../src/config/profile-schema';
 
@@ -174,6 +175,45 @@ describe('agent capability contract', () => {
         maxAccess: 'full',
       },
     });
+  });
+
+  it('defines MiniMax Code capability with session resume and append-system-prompt injection', () => {
+    const capability = minimaxCodeCapability();
+
+    expect(capability).toMatchObject({
+      agentId: 'minimax-code',
+      sessionKind: 'minimax-code-session',
+      promptInjection: 'append-system-prompt',
+      supportsNativeHistory: false,
+      systemPrompt: BRIDGE_SYSTEM_PROMPT,
+      callback: {
+        marker: '__bridge_cb',
+        legacyMarkers: [],
+      },
+      permissions: {
+        maxAccess: 'full',
+      },
+    });
+  });
+
+  it('uses MiniMax Code profile max access as the static capability ceiling', () => {
+    const profile = createDefaultProfileConfig({
+      agentKind: 'minimax-code',
+      accounts: {
+        app: {
+          id: 'cli_test',
+          secret: '${APP_SECRET}',
+          tenant: 'feishu',
+        },
+      },
+      permissions: {
+        defaultAccess: 'workspace',
+        maxAccess: 'workspace',
+      },
+    });
+
+    expect(minimaxCodeCapability(profile).permissions.maxAccess).toBe('workspace');
+    expect(capabilityForProfile(profile).agentId).toBe('minimax-code');
   });
 
   it('uses Cursor profile max access as the static capability ceiling', () => {

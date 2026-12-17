@@ -42,7 +42,7 @@ function expectResumeArgv(kind: PinAgentKind, argv: string[], handle?: string, a
     expect(acp?.params.sessionId).toBe(handle);
     return;
   }
-  const flag = { claude: '--resume', codex: 'resume', kimi: '-S', grok: '-r', cursor: '--resume', antigravity: '--conversation', devin: '-r' }[kind];
+  const flag = { claude: '--resume', codex: 'resume', kimi: '-S', grok: '-r', cursor: '--resume', antigravity: '--conversation', devin: '-r', 'minimax-code': '--session' }[kind];
   if (!handle) { expect(argv).not.toContain(flag); return; }
   expect(argv).toContain(flag);
   if (kind === 'codex') expect(argv.slice(-2)).toEqual([handle, '-']);

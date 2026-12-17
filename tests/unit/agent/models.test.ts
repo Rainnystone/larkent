@@ -33,6 +33,14 @@ describe('agent model catalog', () => {
     expect(antigravity.map((m) => m.value)).not.toContain('gpt-5-codex');
   });
 
+  it('offers only the default sentinel for MiniMax Code', () => {
+    // mcode resolves models as provider/model and silently falls back to
+    // another model for an unknown id, so the bridge must not offer one.
+    expect(supportedModels('minimax-code').map((m) => m.value)).toEqual([DEFAULT_MODEL]);
+    expect(normalizeModelSelection('minimax-code', 'gpt-5-codex')).toBe(DEFAULT_MODEL);
+    expect(resolveModelArg('minimax-code', 'gpt-5-codex')).toBeUndefined();
+  });
+
   it('treats unset and the default sentinel as "use agent default"', () => {
     expect(isDefaultModel(undefined)).toBe(true);
     expect(isDefaultModel('')).toBe(true);

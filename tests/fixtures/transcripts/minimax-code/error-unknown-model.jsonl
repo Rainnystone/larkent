@@ -1,0 +1,4 @@
+{"transcript":1,"kind":"minimax-code","cliVersion":"mcode 0.8.3","capturedAt":"2026-12-06","scenario":"error-unknown-model","command":"mcode exec --output-format stream-json --permission full --no-ptc --cwd <CWD> --append-system-prompt <SYSTEM_PROMPT> --model lark-nonexistent-model-0 --timeout 60s --input -","notes":"mcode requires provider/model, so this argument fails before the run starts and stdout stays empty; a slash-shaped unknown model instead succeeds with a model.replaced warning"}
+{"t":0,"note":"no stream events: the CLI rejected the argument"}
+{"t":0,"stderr":"mcode exec failed: --model must use provider/model or provider/model#variant."}
+{"t":0,"exit":{"code":2,"signal":null}}

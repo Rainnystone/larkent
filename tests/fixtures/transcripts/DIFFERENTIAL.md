@@ -10,13 +10,13 @@ snapshots; intentional liveness and tool-pairing changes need explicit review.
 
 | Input provenance | Sequences | Meaning |
 | --- | ---: | --- |
-| D03a `<kind>/*.jsonl` | 42 | Six owner-machine captures for each of seven kinds |
-| Existing Grok / Antigravity JSONL and Grok stderr | 9 | Existing recorded inputs, replayed without recapture |
-| `goldens/stderr/` | 42 | All 12 samples; the five unattributed network samples are applied to every kind's `fail` seam |
+| D03a `<kind>/*.jsonl` | 45 | Six owner-machine captures for each of seven kinds, plus three tool-free MiniMax Code captures |
+| Existing Grok / Antigravity JSONL and Grok stderr | 15 | Existing recorded inputs, replayed without recapture |
+| `goldens/stderr/` | 47 | All 12 samples; the five unattributed network samples are applied to every kind's `fail` seam |
 | Existing envelope classifier matrices | 22 | Synthetic text examples through Antigravity's result boundary |
 | Frozen `unit-inputs/<kind>.json` | 261 | Protocol sequences from the existing unit tests, with source test names |
-| `synthetic-boundaries.ts` | 49 | Seven deliberately constructed sequences per kind |
-| Total | 425 | Complete emitted event sequences, including empty sequences |
+| `synthetic-boundaries.ts` | 56 | Seven deliberately constructed sequences for each of eight kinds |
+| Total | 446 | Complete emitted event sequences, including empty sequences |
 
 Only D03a and the existing recorded fixtures support claims about real CLI
 output. Unit inputs, the envelope matrices, cross-kind network assignments
@@ -50,7 +50,9 @@ calls were recorded as separate stateless sequences. No instrumentation or
 module mocking is used by the committed replay tests.
 
 The 261 sequences come from 16 test files. Kinds: Claude 15, Codex 29, Kimi 9,
-Grok 123, Cursor 16, Antigravity 56, Devin 13. The JSON includes each original
+Grok 123, Cursor 16, Antigravity 56, Devin 13. MiniMax Code contributes none:
+its unit tests are new and are not part of the frozen `222d4c72` corpus, so
+`unit-inputs/minimax-code.json` is an empty array. The JSON includes each original
 source path, test title, per-test instance ordinal, call order and arguments,
 including calls after termination and Devin's history-replay flag. These are
 frozen inputs, independent of later changes to the originating unit tests.
@@ -92,7 +94,8 @@ unpaired tools and bare `system` liveness, for D04's explicit contract changes.
 
 The original D03b literals remain available at the fixed pre-D04 product commit
 `2adc9543b55b9aff8e4f8c253ec449545efda01b`. D04 changes 194 of the 425
-snapshots. An explicit comparison of every changed literal, after removing only
+snapshots it measured; the baseline has since grown to 446 sequences (see the
+table above). An explicit comparison of every changed literal, after removing only
 empty-system/liveness records, found these disjoint categories:
 
 | Changed sequences | Reviewed difference |
@@ -104,8 +107,8 @@ empty-system/liveness records, found these disjoint categories:
 | 2 | Orphan Codex results are suppressed instead of emitting a result without a use |
 
 Successful answer content, progress separators, usage values/order, resume
-metadata and error messages retain their baseline values. All 425 sequences also
-check that system events contain metadata; the six final-answer kinds additionally
+metadata and error messages retain their baseline values. All 446 sequences also
+check that system events contain metadata; the seven final-answer kinds additionally
 check ordered pairing and terminal closure. These checks include the frozen unit
 inputs even where their now-redundant originating hold-back tests were deleted.
 

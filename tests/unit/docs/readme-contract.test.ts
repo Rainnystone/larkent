@@ -80,7 +80,7 @@ describe('README runtime contract', () => {
     expect(docs).not.toContain('/doc ws bind');
   });
 
-  it('presents Larkent, credits its inspiration, and names all seven CLI agents', async () => {
+  it('presents Larkent, credits its inspiration, and names all eight CLI agents', async () => {
     const [en, zh, pkgRaw, context] = await Promise.all([
       readFile(new URL('../../../README.md', import.meta.url), 'utf8'),
       readFile(new URL('../../../README.zh.md', import.meta.url), 'utf8'),
@@ -108,6 +108,7 @@ describe('README runtime contract', () => {
         'Cursor CLI',
         'Antigravity CLI',
         'Devin CLI',
+        'MiniMax Code',
       ]) {
         expect(doc).toContain(agent);
       }
@@ -116,8 +117,8 @@ describe('README runtime contract', () => {
       expect(doc).not.toContain('larkent-for-grokbot');
       expect(doc).not.toMatch(/\]\((?:file:\/\/|\/(?!\/)|[A-Za-z]:\\)/);
     }
-    expect(en).toContain('all seven CLIs now share one foundation');
-    expect(zh).toContain('七种 CLI 现在共用同一套基础');
+    expect(en).toContain('all eight CLIs now share one foundation');
+    expect(zh).toContain('八种 CLI 现在共用同一套基础');
     expect(context).toContain('Larkent connects CLI coding agents');
     expect(context).toContain('"default agent". There is none.');
     expect(pkg.description).toBe('Bridge Feishu/Lark bots to CLI coding agents');

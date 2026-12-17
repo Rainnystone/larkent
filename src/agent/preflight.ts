@@ -12,7 +12,8 @@ export type AgentPreflightErrorCode =
   | 'agent-version-check-timeout'
   | 'agent-version-check-signaled'
   | 'agent-version-check-nonzero-exit'
-  | 'agent-version-check-empty-output';
+  | 'agent-version-check-empty-output'
+  | 'agent-access-unsupported';
 
 export interface AgentPreflightDiagnostic {
   code: AgentPreflightErrorCode;
@@ -261,6 +262,14 @@ export function formatAgentPreflightDiagnostic(diagnostic: AgentPreflightDiagnos
         `✗ 本地 ${diagnostic.agentName} 不可用：\`${command}\` 没有返回版本信息。`,
         '',
         `请确认安装的是受支持的 ${diagnostic.agentName}。`,
+        `错误码：${diagnostic.code}`,
+      ].join('\n');
+    case 'agent-access-unsupported':
+      return [
+        `✗ 本地 ${diagnostic.agentName} 不支持请求的访问档位。`,
+        '',
+        `当前：${diagnostic.actual ?? 'unknown'}；该 CLI 可用：${diagnostic.expected ?? 'unknown'}。`,
+        `请调整该 profile 的 ${diagnostic.field ?? 'permissions'} 后重试。`,
         `错误码：${diagnostic.code}`,
       ].join('\n');
   }

@@ -1,7 +1,12 @@
 import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { antigravityCapability, claudeCapability, codexCapability } from '../../../src/agent/capability.js';
+import {
+  antigravityCapability,
+  claudeCapability,
+  codexCapability,
+  minimaxCodeCapability,
+} from '../../../src/agent/capability.js';
 import type { AgentEvent } from '../../../src/agent/types.js';
 import { ActiveRuns } from '../../../src/bot/active-runs.js';
 import { ProcessPool } from '../../../src/bot/process-pool.js';
@@ -313,9 +318,75 @@ describe('agent-aware run-flow resume', () => {
     expect(second.resumeFrom).toBeUndefined();
     expect(h.agent.runOptions[1]?.resumeHandle).toBeUndefined();
   });
+  it('never falls back to the legacy session store for minimax-code', async () => {
+    const h = await createHarness('minimax-code');
+    const cwdRealpath = await realpath(h.tmp.workspace);
+    h.sessions.set('chat-1', 'legacy-mcode-session', cwdRealpath, 'minimax-code');
+
+    const run = await start(h);
+
+    expect(run.ok).toBe(true);
+    if (!run.ok) throw new Error('expected fresh run');
+    expect(run.resumeFrom).toBeUndefined();
+    expect(h.agent.runOptions[0]?.resumeHandle).toBeUndefined();
+  });
+
+  it('starts a fresh minimax-code session when promptMode changes', async () => {
+    const h = await createHarness('minimax-code');
+    const withMode = (promptMode: 'coding' | 'work'): ProfileConfig => ({
+      ...h.profileConfig,
+      agent: { ...h.profileConfig.agent, options: { promptMode } },
+    });
+    h.profileConfig = withMode('coding');
+    const first = await start(h);
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error('expected initial run');
+    await collect(first.execution.subscribe());
+    recordRunSessionEvent({
+      scopeId: 'chat-1',
+      sessions: h.sessions,
+      sessionCatalog: h.catalog,
+      capability: minimaxCodeCapability(h.profileConfig),
+      policy: first.policy,
+      event: { type: 'system', resumeHandle: 'mvs-coding', cwd: first.cwdRealpath },
+    });
+    // The legacy store keeps the handle; only the fingerprinted catalog may resume it.
+    expect(h.sessions.resumeFor('chat-1', first.cwdRealpath, 'minimax-code')).toBe('mvs-coding');
+
+    h.profileConfig = withMode('work');
+    const second = await start(h);
+
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error('expected fresh run');
+    expect(second.resumeFrom).toBeUndefined();
+    expect(h.agent.runOptions[1]?.resumeHandle).toBeUndefined();
+  });
+
+  it('resumes minimax-code from a fingerprint-matched catalog entry', async () => {
+    const h = await createHarness('minimax-code');
+    const first = await start(h);
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error('expected initial run');
+    await collect(first.execution.subscribe());
+    h.catalog.upsertActive({
+      scopeId: 'chat-1',
+      agentId: 'minimax-code',
+      cwdRealpath: first.cwdRealpath,
+      policyFingerprint: first.policy.policyFingerprint,
+      resumeHandle: 'mvs-catalog',
+      now: 1000,
+    });
+
+    const second = await start(h);
+
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error('expected resumed run');
+    expect(second.resumeFrom).toBe('mvs-catalog');
+    expect(h.agent.runOptions[1]).toMatchObject({ resumeHandle: 'mvs-catalog' });
+  });
 });
 
-async function createHarness(agentKind: 'claude' | 'codex' | 'antigravity'): Promise<{
+async function createHarness(agentKind: 'claude' | 'codex' | 'antigravity' | 'minimax-code'): Promise<{
   tmp: TmpProfile;
   agent: FakeAgentAdapter;
   executor: RunExecutor;
@@ -390,7 +461,9 @@ async function start(h: Awaited<ReturnType<typeof createHarness>>) {
         ? codexCapability(h.profileConfig)
         : h.profileConfig.agentKind === 'antigravity'
           ? antigravityCapability(h.profileConfig)
-          : claudeCapability(h.profileConfig),
+          : h.profileConfig.agentKind === 'minimax-code'
+            ? minimaxCodeCapability(h.profileConfig)
+            : claudeCapability(h.profileConfig),
     profileConfig: h.profileConfig,
     sessions: h.sessions,
     sessionCatalog: h.catalog,

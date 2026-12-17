@@ -10,7 +10,7 @@ import { capabilityForProfile } from '../../../src/agent/capability.js';
 import { createDefaultProfileConfig } from '../../../src/config/profile-schema.js';
 
 describe('agent registry', () => {
-  it.each(['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin'] as const)(
+  it.each(['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code'] as const)(
     'creates independent %s profile adapters with descriptor capabilities', (kind) => {
       const profile = createDefaultProfileConfig({
         agentKind: kind,
@@ -31,7 +31,7 @@ describe('agent registry', () => {
   );
 
   it('lists kinds in registry order with no default', () => {
-    expect(AGENT_KINDS).toEqual(['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin']);
+    expect(AGENT_KINDS).toEqual(['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code']);
     expect(AGENT_KINDS[0]).not.toBe('grok');
   });
 
@@ -50,6 +50,7 @@ describe('agent registry', () => {
     ['cursor', '--resume', 'cursor-session'],
     ['antigravity', '--conversation', 'antigravity-session'],
     ['devin', '-r', 'devin-session'],
+    ['minimax-code', '--session', 'minimax-code-session'],
   ] as const)('keeps %s metadata', (kind, flag, sessionKind) => {
     const descriptor = descriptorFor(kind);
     expect(descriptor.resume.flag).toBe(flag);

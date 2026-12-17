@@ -38,7 +38,16 @@ export interface AgentMetadata<K extends string = string, S extends string = str
   readonly envBinVar: string;
   readonly models: readonly ModelOption[];
   readonly replyMode: AgentReplyMode;
-  readonly resume: { readonly flag: string; readonly label: 'session' | 'thread' };
+  readonly resume: {
+    readonly flag: string;
+    readonly label: 'session' | 'thread';
+    /**
+     * The CLI refuses to resume a session that was created under a different
+     * run policy, so only a policy-fingerprinted catalog entry may resume it —
+     * never the fingerprint-blind legacy session store.
+     */
+    readonly requiresPolicyMatch?: boolean;
+  };
   readonly sessionKind: S;
   readonly promptInjection: PromptInjectionMode;
   readonly supportsNativeHistory: boolean;
@@ -87,6 +96,12 @@ export interface ResumeHistoryInput {
 export interface AgentDescriptorShape<K extends string = string, S extends string = string>
   extends AgentMetadata<K, S> {
   readonly acceptsImagePaths: boolean;
+  /**
+   * Native per-run image cap of the CLI. Media normalization rejects the
+   * excess images with the standard attachment rejection so the rest of the
+   * turn still runs; the adapter keeps its own guard for direct callers.
+   */
+  readonly maxImageAttachments?: number;
   readonly acceptsRawResumeHandle: boolean;
   listResumeHistory(input: ResumeHistoryInput): Promise<ResumeHistoryEntry[]>;
   create(context: AgentFactoryContext): AgentAdapter;
