@@ -10,7 +10,7 @@ First-time setup of each profile has three parts:
 
 You must actively ask the user to complete part 3, then verify reading wiki/docs and chat history from other groups. Do not report "setup complete" just because the bot is online.
 
-User-identity authorization is stored in the current profile's lark-cli directory. Normal restarts reuse a valid authorization. Re-authorize only for a new profile, an expired or revoked authorization, or an actual missing permission. It is not the machine-global lark-cli login, and not the coding CLI's model account login.
+User-identity authorization is stored in the current profile's lark-cli directory. Normal restarts reuse a valid authorization. lark-cli reports `needs_refresh` shortly before the access token expires; that is a normal, usable state and larkent renews it automatically in the background for online profiles, so it is not a reason to re-authorize. Re-authorize only for a new profile, a definitively failed authorization (the refresh token expired, was revoked, or is missing), or an actual missing scope. It is not the machine-global lark-cli login, and not the coding CLI's model account login.
 
 ## 1. Check environment and install
 
@@ -87,7 +87,7 @@ Complete the device flow in this order:
 3. If the harness shows replies only at the end of the turn, hand back control first. After the user replies that authorization is done, run the continuation commands below. Do not block waiting while the link is not yet visible, and do not put the wait process in a background job that is reaped when the turn ends.
 
 ```sh
-larkent_lark auth login --device-code '<device_code-from-this-response>'
+larkent_lark auth login --device-code '<device_code-from-this-response>' --json
 larkent_lark config strict-mode off
 larkent_lark config default-as bot
 larkent_lark auth status --json --verify
@@ -95,7 +95,9 @@ larkent_lark auth status --json --verify
 
 Run these in order; on failure, keep the specific reason. If the link expires, restart with the same `--domain all --no-wait --json`; never reuse an expired code. Tell the user only the authorization and verification results; the setup agent runs the internal config commands.
 
-**Completion criteria:** confirm the target owner, `identities.user.status == "ready"`, the online verification result of the user token, and the actually granted scopes; also confirm the bot identity works and `defaultAs == "bot"`. Only generating a link, only completing app QR registration, or seeing user ready without checking granted scopes does not complete this step.
+**Missing refresh token warning:** a successful login can still lack a refresh token. If the login result reports `refresh_token_issued: false` (or carries the `no_refresh_token` detail), the login still succeeded and the current authorization can be used, but it cannot renew automatically and expires in about two hours. Do not block current use. Relay the warning to the app admin: enable user-access-token refresh (`Refresh user_access_token`) in the Feishu developer console (use the warning's settings link when present), publish the app version, then re-authorize this profile. The console shows the same warning once in the authorization result.
+
+**Completion criteria:** confirm the target owner, `identities.user.status` is usable (`ready`, `valid` or `needs_refresh`), the online verification result of the user token, the actually granted scopes, and whether a refresh token was issued (`refresh_token_issued`); if no refresh token was issued, relay the app-admin fix above. Also confirm the bot identity works and `defaultAs == "bot"`. Only generating a link, only completing app QR registration, or seeing user ready without checking granted scopes does not complete this step.
 
 ## 4. Verify identity and real access
 

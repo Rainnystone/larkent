@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AUTOMATION_BRIDGE_PROMPT_ADDENDUM,
   BRIDGE_SYSTEM_PROMPT,
   buildBridgeSystemPrompt,
   prefixBridgeSystemPrompt,
@@ -97,5 +98,30 @@ describe('prefixBridgeSystemPrompt', () => {
     const prompt = prefixBridgeSystemPrompt('hello world', undefined);
     expect(prompt.startsWith(BRIDGE_SYSTEM_PROMPT)).toBe(true);
     expect(prompt.endsWith('hello world')).toBe(true);
+  });
+});
+
+describe('bridge system prompt human authorization guidance', () => {
+  it('treats needs_refresh as normal and auto-refreshed, never a reason to start auth login', () => {
+    expect(BRIDGE_SYSTEM_PROMPT).toContain('`needs_refresh` 是正常状态');
+    expect(BRIDGE_SYSTEM_PROMPT).toContain('后台自动调用 lark-cli 续期');
+    expect(BRIDGE_SYSTEM_PROMPT).toContain('不要因为 `needs_refresh` 发起 `lark-cli auth login`');
+    expect(BRIDGE_SYSTEM_PROMPT).toContain('只有确定失败');
+    expect(BRIDGE_SYSTEM_PROMPT).toContain('缺少 scope');
+    expect(BRIDGE_SYSTEM_PROMPT).toContain('只申请缺少的权限并保留已授权的 scope');
+  });
+
+  it('keeps the needs_refresh guidance in the human-session prompt only', () => {
+    expect(AUTOMATION_BRIDGE_PROMPT_ADDENDUM).not.toContain('needs_refresh');
+  });
+});
+
+describe('automation prompt variant no-login rule', () => {
+  it('keeps unattended automation no-login and honest about failure', () => {
+    expect(AUTOMATION_BRIDGE_PROMPT_ADDENDUM).toContain('禁止登录');
+    expect(AUTOMATION_BRIDGE_PROMPT_ADDENDUM).toContain('认证或身份配置变更');
+    expect(AUTOMATION_BRIDGE_PROMPT_ADDENDUM).toContain('如实报告失败');
+    expect(AUTOMATION_BRIDGE_PROMPT_ADDENDUM).toContain('不自动登录或改配置重试');
+    expect(AUTOMATION_BRIDGE_PROMPT_ADDENDUM).toContain('刷新、加锁和写回校验由 lark-cli 自身负责');
   });
 });
