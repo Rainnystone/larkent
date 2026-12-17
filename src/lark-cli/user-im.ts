@@ -24,6 +24,8 @@ export interface UserAuthStatus {
   openId?: string;
   /** Granted scope names (space-split from lark-cli). */
   scopes: string[];
+  /** True when a previously stored authorization is expired, revoked or rejected and must be re-authorized. */
+  needsReauth?: boolean;
 }
 
 export interface DeviceLogin {
@@ -36,17 +38,45 @@ export interface DeviceLogin {
   expiresIn?: number;
 }
 
+export interface LoginWarning {
+  message: string;
+  cause: string;
+  settingsUrl?: string;
+}
+
+export interface CompleteDeviceLoginResult {
+  ok: boolean;
+  message?: string;
+  refreshTokenIssued?: boolean;
+  warning?: LoginWarning;
+}
+
 export interface UserChat {
   id: string;
   name: string;
+}
+
+export type UserImFailureReason = 'reauth' | 'scope';
+
+/** Ordinary user-identity failure with an optional authorization reason. */
+export class UserImError extends Error {
+  constructor(
+    message: string,
+    readonly reason?: UserImFailureReason,
+  ) {
+    super(message);
+    this.name = 'UserImError';
+  }
 }
 
 export interface AddBotResult {
   ok: boolean;
   /** True when the group requires owner/admin approval and it's now pending. */
   pending: boolean;
-  /** True when the user hasn't granted the add-member scope yet (re-auth). */
+  /** True when the user must authorize before pulling (missing scope or unusable authorization). */
   needAuth?: boolean;
+  /** Structured reason for needAuth: a missing add-member scope or a definitive auth failure. */
+  reason?: UserImFailureReason;
   message?: string;
 }
 
@@ -59,6 +89,24 @@ export interface AddBotResult {
  */
 export const LIST_CHAT_SCOPES = ['im:chat:read'];
 export const ADD_BOT_SCOPES = ['im:chat.members:write_only'];
+export const ADD_BOT_SCOPE_MESSAGE = '拉bot进群需要额外授权（添加群成员）';
+
+/**
+ * Scopes to request for re-authorization: the flow's minimal scopes plus every
+ * scope currently granted for this profile, deduplicated. When granted scopes
+ * are unavailable this is just today's minimal flow scope set.
+ */
+export function mergeDeviceLoginScopes(needed: readonly string[], granted?: readonly string[]): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...needed, ...(granted ?? [])]) {
+    const scope = raw.trim();
+    if (!scope || seen.has(scope)) continue;
+    seen.add(scope);
+    result.push(scope);
+  }
+  return result;
+}
 
 interface ExecResult {
   code: number | null;
@@ -180,21 +228,50 @@ function isUsableUserAuthorization(user: Record<string, unknown>): boolean {
   );
 }
 
+/**
+ * Whether an unusable user identity is a definitive re-authorization state
+ * rather than a first-time profile or an ordinary failure. Only a lark-cli
+ * `missing` identity that still carries remembered user or stored-token
+ * metadata counts; `error`, `not_configured` and `verify_failed` do not.
+ */
+function requiresReauth(user: Record<string, unknown>): boolean {
+  // Only `missing` is a definitive stored-authorization failure here. `error`
+  // (local read failure), `not_configured` and `verify_failed` (an ambiguous
+  // verification failure) never demand re-authorization on their own, even when
+  // lark-cli copies remembered profile details into the object.
+  if (user.status !== 'missing') return false;
+  // lark-cli reports `missing` both for a never-authorized profile (no fields)
+  // and for a stored authorization that is gone, expired or unusable (remembered
+  // user or stored token metadata present).
+  for (const key of ['openId', 'userName', 'tokenStatus', 'scope', 'expiresAt', 'refreshExpiresAt', 'grantedAt']) {
+    const value = user[key];
+    if (typeof value === 'string' && value.trim()) return true;
+  }
+  return false;
+}
+
 export async function getUserAuthStatus(
   ctx: UserImContext,
   exec: LarkCliExec = defaultExec,
 ): Promise<UserAuthStatus> {
   const r = await exec(['auth', 'status', '--json'], larkCliEnv(ctx), 15_000);
-  const json = parseJson(r.stdout);
+  const json = r.timedOut || r.code !== 0 ? undefined : parseJson(r.stdout);
+  if (json === undefined) {
+    throw new Error(cliError(r, '读取授权状态失败'));
+  }
   const user = isRecord(json) && isRecord(json.identities) ? json.identities.user : undefined;
-  if (!isRecord(user)) return { loggedIn: false, scopes: [] };
+  if (!isRecord(user)) {
+    throw new Error('读取授权状态失败：lark-cli 返回了无法识别的授权状态');
+  }
   const loggedIn = isUsableUserAuthorization(user);
   const scopes = typeof user.scope === 'string' ? user.scope.split(/\s+/).filter(Boolean) : [];
+  const needsReauth = !loggedIn && requiresReauth(user);
   return {
     loggedIn,
     userName: typeof user.userName === 'string' ? user.userName : undefined,
     openId: typeof user.openId === 'string' ? user.openId : undefined,
     scopes,
+    ...(needsReauth ? { needsReauth: true } : {}),
   };
 }
 
@@ -251,18 +328,42 @@ export async function startDeviceLogin(
   return { verificationUrl, deviceCode, ...(userCode ? { userCode } : {}), ...(expiresIn ? { expiresIn } : {}) };
 }
 
+const DEFAULT_NO_REFRESH_MESSAGE = '本次登录没有拿到 refresh_token，用户身份无法自动续期。';
+const DEFAULT_NO_REFRESH_CAUSE = '应用未开启「Refresh user_access_token」，或开启后还没有发布版本。';
+
+/** Extract the structured no-refresh-token warning from lark-cli login JSON. */
+function parseLoginRefreshInfo(json: unknown): { refreshTokenIssued?: boolean; warning?: LoginWarning } {
+  if (!isRecord(json)) return {};
+  if (json.refresh_token_issued === true) return {};
+  const detail = isRecord(json.no_refresh_token) ? json.no_refresh_token : undefined;
+  if (json.refresh_token_issued !== false && !detail) return {};
+  const settingsUrl =
+    pickString(detail, ['settings_url', 'settingsUrl', 'settings_link', 'settingsLink']) ??
+    findString(detail, /settings.*(url|link)/i);
+  return {
+    refreshTokenIssued: false,
+    warning: {
+      message: pickString(detail, ['message']) ?? DEFAULT_NO_REFRESH_MESSAGE,
+      cause: pickString(detail, ['cause']) ?? DEFAULT_NO_REFRESH_CAUSE,
+      ...(settingsUrl ? { settingsUrl } : {}),
+    },
+  };
+}
+
 /** Complete the device flow after the user authorized in the browser. */
 export async function completeDeviceLogin(
   ctx: UserImContext,
   deviceCode: string,
   exec: LarkCliExec = defaultExec,
-): Promise<{ ok: boolean; message?: string }> {
+): Promise<CompleteDeviceLoginResult> {
   const r = await exec(
     ['auth', 'login', '--device-code', deviceCode, '--json'],
     larkCliEnv(ctx),
     30_000,
   );
-  if (r.code === 0) return { ok: true };
+  if (r.code === 0) {
+    return { ok: true, ...parseLoginRefreshInfo(parseJson(r.stdout)) };
+  }
   const json = parseJson(r.stdout);
   const message =
     findString(json, /message|error|reason/i) ??
@@ -279,6 +380,70 @@ export interface UserChatsPage {
 
 const DEFAULT_PAGE_SIZE = 8;
 
+interface CliErrorEnvelope {
+  type?: string;
+  subtype?: string;
+  message?: string;
+  missingScopes: string[];
+  retryable: boolean;
+}
+
+/** Parse lark-cli's typed error envelope from stderr (or stdout as a fallback). */
+function parseCliErrorEnvelope(r: ExecResult): CliErrorEnvelope | undefined {
+  for (const text of [r.stderr, r.stdout]) {
+    const json = parseJson(text);
+    if (!isRecord(json)) continue;
+    const error = isRecord(json.error) ? json.error : undefined;
+    if (!error && json.ok !== false) continue;
+    const source = error ?? json;
+    const type = typeof source.type === 'string' ? source.type : undefined;
+    const subtype = typeof source.subtype === 'string' ? source.subtype : undefined;
+    const message = typeof source.message === 'string' ? source.message : undefined;
+    const missingScopes = Array.isArray(source.missing_scopes)
+      ? source.missing_scopes.filter((s): s is string => typeof s === 'string')
+      : [];
+    if (!type && !subtype && !message) continue;
+    return { type, subtype, message, missingScopes, retryable: source.retryable === true };
+  }
+  return undefined;
+}
+
+/**
+ * lark-cli authentication subtypes that mean the stored authorization itself
+ * is missing, expired, revoked or rejected. Everything else in the category
+ * (transient refresh/DPoP failures, local DPoP prerequisites and unknown
+ * future subtypes) stays an ordinary error.
+ */
+const DEFINITIVE_AUTH_SUBTYPES = new Set([
+  'token_missing',
+  'token_invalid',
+  'token_expired',
+  'refresh_token_invalid',
+  'refresh_token_expired',
+  'refresh_token_revoked',
+  'refresh_token_reused',
+  'dpop_key_missing',
+  'dpop_token_rejected',
+  'dpop_binding_mismatch',
+]);
+
+/**
+ * Classify a lark-cli error envelope for a user-identity action. Only
+ * definitive authentication/authorization failures get a reason; network,
+ * timeout, CLI, policy, retryable and unknown failures stay ordinary.
+ */
+function classifyCliAuthFailure(env: CliErrorEnvelope | undefined): UserImFailureReason | undefined {
+  if (!env || env.retryable) return undefined;
+  if (env.type === 'authentication') {
+    return env.subtype && DEFINITIVE_AUTH_SUBTYPES.has(env.subtype) ? 'reauth' : undefined;
+  }
+  if (env.type === 'authorization') {
+    if (env.subtype === 'user_unauthorized') return 'reauth';
+    if (env.subtype === 'missing_scope' || env.subtype === 'token_scope_insufficient') return 'scope';
+  }
+  return undefined;
+}
+
 function toChats(items: unknown[]): UserChat[] {
   const chats: UserChat[] = [];
   for (const it of items) {
@@ -293,7 +458,9 @@ function toChats(items: unknown[]): UserChat[] {
 
 /** Parse a `+chat-list` / `+chat-search` page: `{ data: { chats, has_more, page_token } }`. */
 function parseChatsPage(r: ExecResult, prefix: string): UserChatsPage {
-  if (r.code !== 0) throw new Error(cliError(r, prefix));
+  if (r.code !== 0) {
+    throw new UserImError(cliError(r, prefix), classifyCliAuthFailure(parseCliErrorEnvelope(r)));
+  }
   const json = parseJson(r.stdout);
   const data: Record<string, unknown> =
     isRecord(json) && isRecord(json.data) ? json.data : isRecord(json) ? json : {};
@@ -391,6 +558,23 @@ export async function addBotToChat(
     };
   }
   if (r.code !== 0) {
+    const env = parseCliErrorEnvelope(r);
+    const reason = classifyCliAuthFailure(env);
+    if (reason === 'reauth') {
+      return {
+        ok: false,
+        pending: false,
+        needAuth: true,
+        reason: 'reauth',
+        message: cliError(r, '飞书授权已失效，请重新授权'),
+      };
+    }
+    if (
+      reason === 'scope' &&
+      (!env || env.missingScopes.length === 0 || env.missingScopes.some((s) => ADD_BOT_SCOPES.includes(s)))
+    ) {
+      return { ok: false, pending: false, needAuth: true, reason: 'scope', message: ADD_BOT_SCOPE_MESSAGE };
+    }
     return { ok: false, pending: false, message: cliError(r, '把 bot 拉进群失败') };
   }
   if (inList(pendingList) || pendingList.length > 0) {

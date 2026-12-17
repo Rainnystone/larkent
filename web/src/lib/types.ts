@@ -72,6 +72,32 @@ export interface UserAuthStatus {
   userName?: string;
   openId?: string;
   scopes: string[];
+  /** True when a previously stored authorization expired/was revoked and must be re-authorized. */
+  needsReauth?: boolean;
+}
+
+export type UserImFailureReason = "reauth" | "scope";
+
+/** Result of pulling the bot into a group. */
+export interface AddBotResult {
+  ok: boolean;
+  pending: boolean;
+  needAuth?: boolean;
+  reason?: UserImFailureReason;
+  message?: string;
+}
+
+export interface LoginWarning {
+  message: string;
+  cause: string;
+  settingsUrl?: string;
+}
+
+/** Result of completing the device login. */
+export interface LoginCompleteResult {
+  ok: boolean;
+  refreshTokenIssued?: boolean;
+  warning?: LoginWarning;
 }
 
 /** OAuth device-flow start response. */

@@ -7,6 +7,7 @@ import { createRootConfig, saveRootConfig, writeActiveProfile } from '../../../s
 import { startUiServer } from '../../../src/ui/server';
 import type { UiServerHandle, UiSupervisor } from '../../../src/ui/types';
 import { installFakeLarkCli, type FakeLarkCli, type FakeLarkCliResponse } from '../../helpers/fake-lark-cli';
+import { LIST_AUTH_SCOPES, PULL_AUTH_SCOPES } from '../../../web/src/views/user-auth-flow';
 
 const app = { id: 'cli_test', secret: '${APP_SECRET}', tenant: 'feishu' as const };
 
@@ -269,11 +270,540 @@ describe('console user authorization with a needs_refresh authorization', () => 
       ok: false,
       pending: false,
       needAuth: true,
+      reason: 'scope',
       message: '拉bot进群需要额外授权（添加群成员）',
     });
 
     const calls = await fake.calls();
     expect(calls).toHaveLength(1);
     expect(calls[0]?.args).toEqual(['auth', 'status', '--json']);
+  });
+
+  it('reports an expired authorization on pull as reauth, never as missing add-member permission', async () => {
+    const expiredUser = {
+      status: 'missing',
+      available: false,
+      tokenStatus: 'expired',
+      openId: 'ou_owner',
+      userName: 'Owner',
+      scope: 'im:chat:read im:chat.members:write_only',
+      message: 'User identity: missing (refresh token expired)',
+    };
+    const fake = await useLarkCli([{ json: authStatusJson(expiredUser) }]);
+
+    const res = await post('/api/chats/add-bot', { profile: 'claude', chatId: 'oc_1' });
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body).toEqual({
+      ok: false,
+      pending: false,
+      needAuth: true,
+      reason: 'reauth',
+      message: '飞书授权已过期或被撤销，请重新授权',
+    });
+    expect(body.message).not.toContain('添加群成员');
+
+    const calls = await fake.calls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toEqual(['auth', 'status', '--json']);
+  });
+
+  it('reports a revoked authorization from the pull call as reauth and never as missing add-member permission', async () => {
+    const fake = await useLarkCli([
+      { json: authStatusJson(needsRefreshUser) },
+      {
+        code: 3,
+        stderr: JSON.stringify({
+          ok: false,
+          identity: 'user',
+          error: { type: 'authentication', subtype: 'refresh_token_revoked', message: 'refresh token revoked' },
+        }),
+      },
+    ]);
+
+    const res = await post('/api/chats/add-bot', { profile: 'claude', chatId: 'oc_1' });
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body).toEqual({
+      ok: false,
+      pending: false,
+      needAuth: true,
+      reason: 'reauth',
+      message: '飞书授权已失效，请重新授权：refresh token revoked',
+    });
+    expect(body.message).not.toContain('添加群成员');
+
+    const calls = await fake.calls();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.args).toContain('chat.members');
+  });
+
+  it('keeps a transient pull failure as an ordinary error without needAuth', async () => {
+    const fake = await useLarkCli([
+      { json: authStatusJson(needsRefreshUser) },
+      {
+        code: 4,
+        stderr: JSON.stringify({
+          ok: false,
+          error: { type: 'network', subtype: 'timeout', message: 'network unreachable', retryable: true },
+        }),
+      },
+    ]);
+
+    const res = await post('/api/chats/add-bot', { profile: 'claude', chatId: 'oc_1' });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({
+      ok: false,
+      pending: false,
+      message: '把 bot 拉进群失败：network unreachable',
+    });
+  });
+
+  it('keeps a failed auth status read on pull as an ordinary error, not reauth or missing scope', async () => {
+    await useLarkCli([
+      {
+        code: 3,
+        stderr: JSON.stringify({
+          ok: false,
+          error: { type: 'config', subtype: 'invalid_config', message: 'malformed config' },
+        }),
+      },
+    ]);
+
+    const res = await post('/api/chats/add-bot', { profile: 'claude', chatId: 'oc_1' });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({
+      ok: false,
+      pending: false,
+      message: '读取授权状态失败：malformed config',
+    });
+  });
+
+  it('keeps an errored user identity with a remembered profile identity out of reauth', async () => {
+    const errorUser = {
+      status: 'error',
+      available: false,
+      openId: 'ou_owner',
+      userName: 'Owner',
+      message: 'User identity: error (keychain unavailable)',
+    };
+    await useLarkCli([{ json: authStatusJson(errorUser) }]);
+
+    const res = await get('/api/auth/status?profile=claude');
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body).toEqual({
+      loggedIn: false,
+      userName: 'Owner',
+      openId: 'ou_owner',
+      scopes: [],
+    });
+    expect(body).not.toHaveProperty('needsReauth');
+  });
+
+  it('does not report an errored user identity on pull as reauth or missing add-member permission', async () => {
+    const errorUser = {
+      status: 'error',
+      available: false,
+      openId: 'ou_owner',
+      userName: 'Owner',
+      message: 'User identity: error (keychain unavailable)',
+    };
+    await useLarkCli([{ json: authStatusJson(errorUser) }]);
+
+    const res = await post('/api/chats/add-bot', { profile: 'claude', chatId: 'oc_1' });
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body).toEqual({
+      ok: false,
+      pending: false,
+      needAuth: true,
+      message: '需要先完成飞书用户身份授权',
+    });
+    expect(body).not.toHaveProperty('reason');
+    expect(body.message).not.toContain('添加群成员');
+  });
+
+  it('reports a never-authorized pull as first-time authorization, not reauth', async () => {
+    await useLarkCli([
+      {
+        json: authStatusJson({
+          status: 'missing',
+          available: false,
+          message: 'User identity: missing (no user logged in)',
+        }),
+      },
+    ]);
+
+    const res = await post('/api/chats/add-bot', { profile: 'claude', chatId: 'oc_1' });
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body).toEqual({
+      ok: false,
+      pending: false,
+      needAuth: true,
+      message: '需要先完成飞书用户身份授权',
+    });
+    expect(body).not.toHaveProperty('reason');
+  });
+
+  it('maps list and search auth failures to a reauth reason and keeps CLI/network failures ordinary', async () => {
+    const authFailure = {
+      code: 3,
+      stderr: JSON.stringify({
+        ok: false,
+        identity: 'user',
+        error: { type: 'authentication', subtype: 'refresh_token_expired', message: 'refresh token expired' },
+      }),
+    };
+    const listFake = await useLarkCli([authFailure]);
+    const listRes = await get('/api/user-chats?profile=claude');
+    expect(listRes.status).toBe(400);
+    expect(await json(listRes)).toEqual({ error: '列出群失败：refresh token expired', reason: 'reauth' });
+    expect((await listFake.calls()).length).toBe(1);
+
+    const searchFake = await useLarkCli([authFailure]);
+    const searchRes = await get(`/api/user-chats?profile=claude&query=${encodeURIComponent('产品')}`);
+    expect(searchRes.status).toBe(400);
+    expect(await json(searchRes)).toEqual({ error: '搜索群失败：refresh token expired', reason: 'reauth' });
+    expect((await searchFake.calls()).length).toBe(1);
+
+    const cliFake = await useLarkCli([
+      {
+        code: 3,
+        stderr: JSON.stringify({
+          ok: false,
+          error: { type: 'config', subtype: 'invalid_config', message: 'bad config' },
+        }),
+      },
+    ]);
+    const cliRes = await get('/api/user-chats?profile=claude');
+    expect(cliRes.status).toBe(400);
+    expect(await json(cliRes)).toEqual({ error: '列出群失败：bad config' });
+    expect((await cliFake.calls()).length).toBe(1);
+  });
+
+  it('maps a list missing-scope failure to a scope reason', async () => {
+    await useLarkCli([
+      {
+        code: 3,
+        stderr: JSON.stringify({
+          ok: false,
+          identity: 'user',
+          error: {
+            type: 'authorization',
+            subtype: 'missing_scope',
+            message: 'missing scope im:chat:read',
+            missing_scopes: ['im:chat:read'],
+          },
+        }),
+      },
+    ]);
+    const res = await get('/api/user-chats?profile=claude');
+    expect(res.status).toBe(400);
+    expect(await json(res)).toEqual({ error: '列出群失败：missing scope im:chat:read', reason: 'scope' });
+  });
+
+  it('requests the union of granted scopes and list-entry scopes on re-authorization, deduplicated', async () => {
+    const grantedUser = {
+      ...needsRefreshUser,
+      scope: 'im:chat:read im:chat.members:write_only docx:document:read',
+    };
+    const fake = await useLarkCli([
+      { json: authStatusJson(grantedUser) },
+      {
+        json: {
+          verification_uri_complete: 'https://open.feishu.cn/verify?code=ABCD',
+          user_code: 'ABCD',
+          device_code: 'dev-list',
+          expires_in: 300,
+        },
+      },
+    ]);
+
+    const res = await post('/api/auth/login/start', { profile: 'claude', scopes: LIST_AUTH_SCOPES });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toMatchObject({ deviceCode: 'dev-list' });
+
+    const calls = await fake.calls();
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.args).toEqual(['auth', 'status', '--json']);
+    expect(calls[1]?.args).toEqual([
+      'auth',
+      'login',
+      '--no-wait',
+      '--json',
+      '--scope',
+      'im:chat:read im:chat.members:write_only docx:document:read',
+    ]);
+  });
+
+  it('requests the union of granted scopes and pull-entry scopes on re-authorization, deduplicated', async () => {
+    const grantedUser = { ...needsRefreshUser, scope: 'im:chat:read docx:document:read' };
+    const fake = await useLarkCli([
+      { json: authStatusJson(grantedUser) },
+      {
+        json: {
+          verification_uri_complete: 'https://open.feishu.cn/verify?code=ABCD',
+          user_code: 'ABCD',
+          device_code: 'dev-pull',
+          expires_in: 300,
+        },
+      },
+    ]);
+
+    const res = await post('/api/auth/login/start', {
+      profile: 'claude',
+      scopes: PULL_AUTH_SCOPES,
+    });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toMatchObject({ deviceCode: 'dev-pull' });
+
+    const calls = await fake.calls();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.args).toEqual([
+      'auth',
+      'login',
+      '--no-wait',
+      '--json',
+      '--scope',
+      'im:chat:read im:chat.members:write_only docx:document:read',
+    ]);
+  });
+
+  it('falls back to the minimal flow scopes when granted scopes are unavailable', async () => {
+    const listFake = await useLarkCli([
+      {
+        json: authStatusJson({
+          status: 'missing',
+          available: false,
+          message: 'User identity: missing (no user logged in)',
+        }),
+      },
+      {
+        json: {
+          verification_uri_complete: 'https://open.feishu.cn/verify?code=ABCD',
+          user_code: 'ABCD',
+          device_code: 'dev-min-list',
+          expires_in: 300,
+        },
+      },
+    ]);
+    const listRes = await post('/api/auth/login/start', { profile: 'claude', scopes: LIST_AUTH_SCOPES });
+    expect(listRes.status).toBe(200);
+    let calls = await listFake.calls();
+    expect(calls[1]?.args).toEqual([
+      'auth',
+      'login',
+      '--no-wait',
+      '--json',
+      '--scope',
+      'im:chat:read',
+    ]);
+
+    const pullFake = await useLarkCli([
+      {
+        code: 3,
+        stderr: JSON.stringify({
+          ok: false,
+          error: { type: 'config', subtype: 'invalid_config', message: 'bad config' },
+        }),
+      },
+      {
+        json: {
+          verification_uri_complete: 'https://open.feishu.cn/verify?code=ABCD',
+          user_code: 'ABCD',
+          device_code: 'dev-min-pull',
+          expires_in: 300,
+        },
+      },
+    ]);
+    const pullRes = await post('/api/auth/login/start', {
+      profile: 'claude',
+      scopes: PULL_AUTH_SCOPES,
+    });
+    expect(pullRes.status).toBe(200);
+    calls = await pullFake.calls();
+    expect(calls[1]?.args).toEqual([
+      'auth',
+      'login',
+      '--no-wait',
+      '--json',
+      '--scope',
+      'im:chat:read im:chat.members:write_only',
+    ]);
+  });
+
+  it('returns the no-refresh-token warning on a successful login completion', async () => {
+    const detail = {
+      message:
+        'this login received no refresh_token: the user identity expires at 2026-12-17T12:00:00Z and cannot be renewed automatically, so the user will have to authorize again',
+      cause:
+        'the app has not enabled "Refresh user_access_token" in its developer-console security settings, or has not published an app version since enabling it (requesting offline_access alone does not issue a refresh_token)',
+      fix: 'enable "Refresh user_access_token" in the app\'s security settings, create and publish a new app version, then log in again',
+      settings_url: 'https://open.feishu.cn/app/cli_test/safe',
+    };
+    const fake = await useLarkCli([
+      {
+        json: {
+          event: 'authorization_complete',
+          user_open_id: 'ou_owner',
+          user_name: 'Owner',
+          scope: 'im:chat:read',
+          requested: ['im:chat:read'],
+          granted: ['im:chat:read'],
+          missing: [],
+          refresh_token_issued: false,
+          expires_at: '2026-12-17T12:00:00Z',
+          no_refresh_token: detail,
+        },
+      },
+    ]);
+
+    const res = await post('/api/auth/login/complete', { profile: 'claude', deviceCode: 'dev-1' });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({
+      ok: true,
+      refreshTokenIssued: false,
+      warning: {
+        message: detail.message,
+        cause: detail.cause,
+        settingsUrl: detail.settings_url,
+      },
+    });
+    const calls = await fake.calls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toEqual(['auth', 'login', '--device-code', 'dev-1', '--json']);
+  });
+
+  it('leaves a normal login completion result unchanged', async () => {
+    await useLarkCli([
+      {
+        json: {
+          event: 'authorization_complete',
+          user_open_id: 'ou_owner',
+          user_name: 'Owner',
+          scope: 'im:chat:read',
+          refresh_token_issued: true,
+          expires_at: '2026-12-17T12:00:00Z',
+        },
+      },
+    ]);
+    const res = await post('/api/auth/login/complete', { profile: 'claude', deviceCode: 'dev-2' });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ ok: true });
+  });
+
+  it('reports an expired stored authorization as reauth without exposing expiry timestamps', async () => {
+    const expiredUser = {
+      status: 'missing',
+      available: false,
+      tokenStatus: 'expired',
+      openId: 'ou_owner',
+      userName: 'Owner',
+      scope: 'im:chat:read im:chat.members:write_only',
+      expiresAt: '2026-12-17T10:00:00Z',
+      refreshExpiresAt: '2026-12-24T10:00:00Z',
+      message: 'User identity: missing (refresh token expired)',
+    };
+    const fake = await useLarkCli([{ json: authStatusJson(expiredUser) }]);
+
+    const res = await get('/api/auth/status?profile=claude');
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body).toEqual({
+      loggedIn: false,
+      userName: 'Owner',
+      openId: 'ou_owner',
+      scopes: ['im:chat:read', 'im:chat.members:write_only'],
+      needsReauth: true,
+    });
+    expect(Object.keys(body).sort()).toEqual(['loggedIn', 'needsReauth', 'openId', 'scopes', 'userName']);
+    const calls = await fake.calls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toEqual(['auth', 'status', '--json']);
+  });
+
+  it('resumes the pending pull after a missing-scope authorization succeeds', async () => {
+    const readOnlyUser = {
+      status: 'needs_refresh',
+      available: true,
+      openId: 'ou_owner',
+      userName: 'Owner',
+      tokenStatus: 'needs_refresh',
+      scope: 'im:chat:read',
+      message: 'User identity: needs refresh (will auto-refresh on next user API call)',
+    };
+    const authorizedUser = {
+      ...readOnlyUser,
+      scope: 'im:chat:read im:chat.members:write_only',
+      status: 'ready',
+      tokenStatus: 'valid',
+      message: 'User identity: ready',
+    };
+    const fake = await useLarkCli([
+      { json: authStatusJson(readOnlyUser) },
+      { json: authStatusJson(readOnlyUser) },
+      {
+        json: {
+          verification_uri_complete: 'https://open.feishu.cn/verify?code=ABCD',
+          user_code: 'ABCD',
+          device_code: 'dev-resume',
+          expires_in: 300,
+        },
+      },
+      {
+        json: {
+          event: 'authorization_complete',
+          user_open_id: 'ou_owner',
+          user_name: 'Owner',
+          scope: 'im:chat:read im:chat.members:write_only',
+          refresh_token_issued: true,
+        },
+      },
+      { json: authStatusJson(authorizedUser) },
+      { json: authStatusJson(authorizedUser) },
+      { json: { data: {} } },
+    ]);
+
+    const firstPull = await json(await post('/api/chats/add-bot', { profile: 'claude', chatId: 'oc_1' }));
+    expect(firstPull).toEqual({
+      ok: false,
+      pending: false,
+      needAuth: true,
+      reason: 'scope',
+      message: '拉bot进群需要额外授权（添加群成员）',
+    });
+
+    const loginStart = await post('/api/auth/login/start', { profile: 'claude', scopes: PULL_AUTH_SCOPES });
+    expect(loginStart.status).toBe(200);
+    expect(await json(loginStart)).toMatchObject({ deviceCode: 'dev-resume' });
+
+    const loginComplete = await post('/api/auth/login/complete', {
+      profile: 'claude',
+      deviceCode: 'dev-resume',
+    });
+    expect(loginComplete.status).toBe(200);
+    expect(await json(loginComplete)).toEqual({ ok: true });
+
+    const statusAfterAuth = await json(await get('/api/auth/status?profile=claude'));
+    expect(statusAfterAuth.loggedIn).toBe(true);
+    expect(statusAfterAuth.scopes).toContain('im:chat.members:write_only');
+
+    const resumedPull = await post('/api/chats/add-bot', { profile: 'claude', chatId: 'oc_1' });
+    expect(resumedPull.status).toBe(200);
+    expect(await json(resumedPull)).toEqual({ ok: true, pending: false });
+
+    const calls = await fake.calls();
+    expect(calls).toHaveLength(7);
+    expect(calls[2]?.args).toEqual([
+      'auth',
+      'login',
+      '--no-wait',
+      '--json',
+      '--scope',
+      'im:chat:read im:chat.members:write_only',
+    ]);
+    expect(calls[6]?.args).toContain('chat.members');
   });
 });
