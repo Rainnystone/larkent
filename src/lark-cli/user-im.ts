@@ -26,6 +26,12 @@ export interface UserAuthStatus {
   scopes: string[];
   /** True when a previously stored authorization is expired, revoked or rejected and must be re-authorized. */
   needsReauth?: boolean;
+  /**
+   * True when lark-cli reports a local or ambiguous failure (`error`, `not_configured`,
+   * `verify_failed`) instead of a definite authorization state. Internal to action
+   * classification; the console status endpoint omits it.
+   */
+  transient?: boolean;
 }
 
 export interface DeviceLogin {
@@ -293,17 +299,6 @@ export function inspectUserIdentity(
   };
 }
 
-/**
- * Whether an unusable user identity is a definitive re-authorization state
- * rather than a first-time profile or an ordinary failure. A lark-cli
- * `missing` identity that still carries remembered user or stored-token
- * metadata counts, and so does an explicit `expired` status; `error`,
- * `not_configured` and `verify_failed` do not.
- */
-function requiresReauth(user: Record<string, unknown>): boolean {
-  return inspectUserIdentity(user).needsReauth;
-}
-
 export async function getUserAuthStatus(
   ctx: UserImContext,
   exec: LarkCliExec = defaultLarkCliExec,
@@ -317,15 +312,18 @@ export async function getUserAuthStatus(
   if (!isRecord(user)) {
     throw new Error('读取授权状态失败：lark-cli 返回了无法识别的授权状态');
   }
-  const loggedIn = isUsableUserAuthorization(user);
+  const facts = inspectUserIdentity(user);
+  const loggedIn = facts.usable;
   const scopes = typeof user.scope === 'string' ? user.scope.split(/\s+/).filter(Boolean) : [];
-  const needsReauth = !loggedIn && requiresReauth(user);
+  const needsReauth = !loggedIn && facts.needsReauth;
+  const transient = !loggedIn && !needsReauth && !facts.notAuthorized;
   return {
     loggedIn,
     userName: typeof user.userName === 'string' ? user.userName : undefined,
     openId: typeof user.openId === 'string' ? user.openId : undefined,
     scopes,
     ...(needsReauth ? { needsReauth: true } : {}),
+    ...(transient ? { transient: true } : {}),
   };
 }
 

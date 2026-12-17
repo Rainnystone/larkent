@@ -87,7 +87,7 @@ describe('user-im lark-cli helpers', () => {
     });
   });
 
-  const authStatusFixtures: Array<{ name: string; user: Record<string, unknown>; loggedIn: boolean; needsReauth?: boolean }> = [
+  const authStatusFixtures: Array<{ name: string; user: Record<string, unknown>; loggedIn: boolean; needsReauth?: boolean; transient?: boolean }> = [
     {
       name: 'ready/valid',
       user: {
@@ -162,11 +162,13 @@ describe('user-im lark-cli helpers', () => {
         message: 'User identity: verify failed: server rejected token',
       },
       loggedIn: false,
+      transient: true,
     },
     {
       name: 'error',
       user: { status: 'error', available: false, message: 'User identity: could not be read' },
       loggedIn: false,
+      transient: true,
     },
     {
       name: 'error with remembered profile identity',
@@ -178,6 +180,7 @@ describe('user-im lark-cli helpers', () => {
         message: 'User identity: error (keychain unavailable)',
       },
       loggedIn: false,
+      transient: true,
     },
     {
       name: 'not_configured carrying stale profile identity',
@@ -189,6 +192,7 @@ describe('user-im lark-cli helpers', () => {
         message: 'User identity: not configured (missing app config)',
       },
       loggedIn: false,
+      transient: true,
     },
     {
       name: 'never authorized (empty user identity)',
@@ -203,11 +207,13 @@ describe('user-im lark-cli helpers', () => {
         message: 'User identity: not configured (missing app config)',
       },
       loggedIn: false,
+      transient: true,
     },
     {
       name: 'ready status but unavailable',
       user: { status: 'ready', available: false, tokenStatus: 'valid' },
       loggedIn: false,
+      transient: true,
     },
   ];
 
@@ -224,6 +230,8 @@ describe('user-im lark-cli helpers', () => {
       expect(status.loggedIn).toBe(fixture.loggedIn);
       if (fixture.needsReauth) expect(status.needsReauth).toBe(true);
       else expect(status).not.toHaveProperty('needsReauth');
+      if (fixture.transient) expect(status.transient).toBe(true);
+      else expect(status).not.toHaveProperty('transient');
     });
   }
 

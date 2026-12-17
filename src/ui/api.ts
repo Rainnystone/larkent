@@ -518,7 +518,11 @@ function errorMessage(err: unknown): string {
 /** Auth status for the owner's user identity (for the "我的群" flow). */
 export async function userAuthStatus(profile: string, rootDir?: string) {
   try {
-    return await getUserAuthStatus({ profile, rootDir });
+    const status = await getUserAuthStatus({ profile, rootDir });
+    // Console status keeps its existing shape; transient classification only
+    // decides whether an action may start authorization.
+    delete status.transient;
+    return status;
   } catch (err) {
     throw new ApiError(400, errorMessage(err));
   }
@@ -621,6 +625,13 @@ export async function addBotToChatView(
     return { ok: false, pending: false, message: errorMessage(err) };
   }
   if (!status.loggedIn) {
+    if (status.transient) {
+      return {
+        ok: false,
+        pending: false,
+        message: '读取授权状态失败：用户身份暂时不可用，请稍后重试',
+      };
+    }
     if (!status.needsReauth) {
       return {
         ok: false,

@@ -405,7 +405,7 @@ describe('console user authorization with a needs_refresh authorization', () => 
     expect(body).not.toHaveProperty('needsReauth');
   });
 
-  it('does not report an errored user identity on pull as reauth or missing add-member permission', async () => {
+  it('keeps an errored user identity on pull as an ordinary retryable error, not auth or missing permission', async () => {
     const errorUser = {
       status: 'error',
       available: false,
@@ -413,7 +413,7 @@ describe('console user authorization with a needs_refresh authorization', () => 
       userName: 'Owner',
       message: 'User identity: error (keychain unavailable)',
     };
-    await useLarkCli([{ json: authStatusJson(errorUser) }]);
+    const fake = await useLarkCli([{ json: authStatusJson(errorUser) }]);
 
     const res = await post('/api/chats/add-bot', { profile: 'claude', chatId: 'oc_1' });
     expect(res.status).toBe(200);
@@ -421,11 +421,15 @@ describe('console user authorization with a needs_refresh authorization', () => 
     expect(body).toEqual({
       ok: false,
       pending: false,
-      needAuth: true,
-      message: '需要先完成飞书用户身份授权',
+      message: '读取授权状态失败：用户身份暂时不可用，请稍后重试',
     });
+    expect(body).not.toHaveProperty('needAuth');
     expect(body).not.toHaveProperty('reason');
     expect(body.message).not.toContain('添加群成员');
+    expect(body.message).not.toMatch(/重新授权|过期/);
+    const calls = await fake.calls();
+    expect(calls).toHaveLength(1);
+    expect(calls.some((call) => call.args.includes('login'))).toBe(false);
   });
 
   it('reports a never-authorized pull as first-time authorization, not reauth', async () => {
