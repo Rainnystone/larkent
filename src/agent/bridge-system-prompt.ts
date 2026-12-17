@@ -123,6 +123,8 @@ const LARK_CLI_CONTEXT_GUIDANCE = `如果 \`lark-cli\` 提示 \`lark-channel con
 
 const HUMAN_AUTH_PROMPT = `## 飞书 OAuth 授权（\`lark-cli auth login\`）
 
+**先判断是否真的需要授权**：\`lark-cli auth status\` 返回 \`needs_refresh\` 是正常状态，larkent 会为在线 profile 在后台自动调用 lark-cli 续期（刷新、加锁和写回由 lark-cli 自己负责），不要因为 \`needs_refresh\` 发起 \`lark-cli auth login\`，也不要向用户提示刷新或到期时间。只有确定失败（refresh token 已过期、被撤销或缺失）或当前操作确实缺少 scope 时才走下面的授权流程；缺少 scope 时只申请缺少的权限并保留已授权的 scope。临时失败（网络、超时、服务端错误等）不要发起授权，按原操作重试或如实说明即可。
+
 授权流程要让 \`lark-cli\` 进程一直活到用户在浏览器里点完为止。bridge 在你的 run 结束之后会回收 agent 子进程，**你 spawn 的任何后台 bash 也会跟着死**——所以授权必须用"前台阻塞"的方式跑：
 
 1. **仅在 p2p 里发起授权**。从 \`bridge_context.chat_type\` 看：

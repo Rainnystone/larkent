@@ -223,6 +223,85 @@ describe('README runtime contract', () => {
     expect(operations).toContain('`recovery: new-operation`');
     expect(operations).toMatch(/known rejected send reports not-applied[^\n]*new operation/);
   });
+
+  it('documents usable needs_refresh and the missing-refresh-token warning in the setup guide', async () => {
+    const setup = await readFile(new URL('../../../docs/agent-setup.md', import.meta.url), 'utf8');
+
+    expect(setup).toContain('`needs_refresh` shortly before the access token expires');
+    expect(setup).toContain('normal, usable state');
+    expect(setup).toContain('renews it automatically in the background');
+    expect(setup).toContain('`refresh_token_issued: false`');
+    expect(setup).toContain('`no_refresh_token`');
+    expect(setup).toContain('Do not block current use');
+    expect(setup).toContain('enable user-access-token refresh');
+    expect(setup).toContain('publish the app version, then re-authorize this profile');
+    expect(setup).toContain('shows the same warning once in the authorization result');
+  });
+
+  it('documents background authorization renewal and the invisible healthy state in the operations guide', async () => {
+    const operations = await readFile(new URL('../../../docs/operations.md', import.meta.url), 'utf8');
+
+    for (const phrase of [
+      'lark-cli remains the sole owner of user-identity tokens',
+      'takes the in-process and cross-process locks',
+      'performs write-back checks',
+      'Each online profile also runs background authorization renewal tied to its bridge lifecycle',
+      '`lark-cli auth status --json --verify`',
+      'Startup catches up when no successful check is recorded',
+      'regular cadence is 24 hours with a small deterministic per-profile jitter',
+      'restarts do not reset the clock',
+      'no later than half of the remaining `refreshExpiresAt` validity',
+      'never earlier than 15 minutes from now',
+      'Transient failures (network, timeout, server error, lock contention or ambiguous verification) retry silently',
+      'Only definitive failures',
+      'at most once per failure episode through the existing owner direct-message path',
+      'Transient failures never notify',
+      'there is no manual refresh control, no expiry timestamp and no pending-refresh banner',
+      'Only a definitive failure shows the existing re-authorization entry',
+      'offline longer than the refresh token lifetime',
+      'still needs re-authorization at the next start',
+    ]) {
+      expect(operations).toContain(phrase);
+    }
+  });
+
+  it('keeps the user-identity authorization glossary terms and existing automation terms in CONTEXT.md', async () => {
+    const context = await readFile(new URL('../../../CONTEXT.md', import.meta.url), 'utf8');
+
+    expect(context).toContain('## User identity authorization');
+    expect(context).toContain('**user authorization**');
+    expect(context).toContain('**usable user authorization**');
+    expect(context).toContain('**background authorization renewal**');
+    expect(context).toContain('**re-authorization required**');
+    expect(context).toContain('**scope gap**');
+    expect(context).toContain('**no-refresh-token login**');
+    expect(context).toContain('needs_refresh');
+    expect(context).toContain('**policy-guard**');
+    expect(context).toContain('**automation prompt variant**');
+  });
+
+  it('keeps behavior docs and prompts free of uncommitted process paths', async () => {
+    const paths = [
+      'README.md',
+      'README.zh.md',
+      'docs/operations.md',
+      'docs/agent-setup.md',
+      'CONTEXT.md',
+      'AGENTS.md',
+      'plugins/automation/skills/automations/SKILL.md',
+      'src/agent/bridge-system-prompt.ts',
+    ];
+    const docs = await Promise.all(
+      paths.map((path) => readFile(new URL(`../../../${path}`, import.meta.url), 'utf8')),
+    );
+
+    for (const doc of docs) {
+      expect(doc).not.toContain('docs/adr/');
+      expect(doc).not.toContain('.scratch/');
+      expect(doc).not.toContain('docs/agents/');
+      expect(doc).not.toMatch(/^##\s+Agent skills/m);
+    }
+  });
 });
 
 async function readDocs(): Promise<string> {
