@@ -9,6 +9,10 @@ import type {
 import { createLarkChannel } from '@larksuite/channel';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
+import {
+  createUserAuthRenewal,
+  type UserAuthRenewalOverrides,
+} from '../lark-cli/user-auth-renewal';
 import { capabilityForProfile } from '../agent/capability';
 import { modelLabel, normalizeModelSelection, resolveModelArg } from '../agent/models';
 import {
@@ -332,7 +336,9 @@ export interface StartChannelDeps {
   onAutomationConfirmed?: (item: AutomationItem) => void | Promise<void>;
   controls: Controls;
   appPaths?: Pick<AppPaths, 'secretsFile' | 'keystoreSaltFile' | 'mediaDir'>
-    & Partial<Pick<AppPaths, 'logsDir' | 'automationsWakeDir' | 'rootDir'>>;
+    & Partial<Pick<AppPaths, 'logsDir' | 'automationsWakeDir' | 'rootDir' | 'userAuthRenewalStateFile'>>;
+  /** Background user-identity authorization renewal; enabled by the host (supervisor). */
+  userAuthRenewal?: UserAuthRenewalOverrides;
   now?: () => number;
   probe?: (signal?: AbortSignal) => Promise<boolean>;
   /** Tests with a fake clock stub this so a watermark jump is not OS sleep. */
@@ -344,6 +350,19 @@ export interface StartChannelDeps {
 
 export async function startChannel(deps: StartChannelDeps): Promise<BridgeChannel> {
   const { cfg, agent, sessions, sessionCatalog, workspaces, ledger, journal, controls } = deps;
+  const renewalStateFile = deps.appPaths?.userAuthRenewalStateFile;
+  const userAuthRenewal =
+    deps.userAuthRenewal && renewalStateFile
+      ? createUserAuthRenewal({
+          profile: controls.profile,
+          ...(deps.appPaths?.rootDir !== undefined ? { rootDir: deps.appPaths.rootDir } : {}),
+          statePath: renewalStateFile,
+          exec: deps.userAuthRenewal.exec,
+          now: deps.userAuthRenewal.now ?? deps.now,
+          setTimeout: deps.userAuthRenewal.setTimeout,
+          clearTimeout: deps.userAuthRenewal.clearTimeout,
+        })
+      : undefined;
   const pluginCatalog = await deploymentPluginCatalog(deps.appPaths?.rootDir ?? dirname(controls.configPath));
   const outboundTimeoutMs = deps.outboundTimeoutMs ?? OUTBOUND_REQUEST_TIMEOUT_MS;
   let channelForCards: LarkChannel | undefined;
@@ -1047,6 +1066,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   console.log('正在监听消息。按 Ctrl+C 退出。\n');
 
   if (automationsScheduler) await automationsScheduler.start();
+  if (userAuthRenewal) await userAuthRenewal.start();
   await awaitDeferredBoard(automationsCtl.board);
 
   return {
@@ -1064,6 +1084,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     },
     disconnect: async (opts?: { stopReason?: StopRequest }) => {
       closing = true;
+      userAuthRenewal?.stop();
       detachAutomationChatLifecycle();
       automationsScheduler?.stop();
       await automationsScheduler?.idle();

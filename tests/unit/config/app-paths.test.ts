@@ -43,6 +43,7 @@ describe('resolveAppPaths', () => {
     expect(paths.defaultWorkspaceDir).toBe(join(`${root}-workspaces`, 'claude', 'default'));
     expect(paths.sessionsFile).toBe(join(profileDir, 'sessions.json'));
     expect(paths.backfillStateFile).toBe(join(profileDir, 'backfill-state.json'));
+    expect(paths.userAuthRenewalStateFile).toBe(join(profileDir, 'user-auth-renewal.json'));
     expect(paths.turnJournalFile).toBe(join(profileDir, 'turn-journal.json'));
     expect(paths.automationsFile).toBe(join(profileDir, 'automations.json'));
     expect(paths.automationsLogFile).toBe(join(profileDir, 'automations.log'));

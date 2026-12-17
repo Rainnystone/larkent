@@ -142,6 +142,17 @@ describe('user-im lark-cli helpers', () => {
       needsReauth: true,
     },
     {
+      name: 'expired status',
+      user: {
+        status: 'expired',
+        available: false,
+        tokenStatus: 'expired',
+        message: 'User identity: expired (refresh token expired)',
+      },
+      loggedIn: false,
+      needsReauth: true,
+    },
+    {
       name: 'verify_failed',
       user: {
         status: 'verify_failed',

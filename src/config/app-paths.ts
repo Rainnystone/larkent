@@ -15,6 +15,7 @@ export interface AppPaths {
   activeProfileFile: string;
   sessionsFile: string;
   backfillStateFile: string;
+  userAuthRenewalStateFile: string;
   turnJournalFile: string;
   automationsFile: string;
   automationsLogFile: string;
@@ -64,6 +65,7 @@ export function resolveAppPaths(opts: ResolveAppPathsOptions = {}): AppPaths {
     activeProfileFile: join(rootDir, 'active-profile'),
     sessionsFile: join(profileDir, 'sessions.json'),
     backfillStateFile: join(profileDir, 'backfill-state.json'),
+    userAuthRenewalStateFile: join(profileDir, 'user-auth-renewal.json'),
     turnJournalFile: join(profileDir, 'turn-journal.json'),
     automationsFile: join(profileDir, 'automations.json'),
     automationsLogFile: join(profileDir, 'automations.log'),
