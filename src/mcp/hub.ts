@@ -567,13 +567,31 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     scheduleRetry(server, computeRetryDelay(slowRetry, server.slowRetryAttempt, random), true);
   }
 
+  function handleUnexpectedFailure(server: ServerRuntime, stillCurrent?: () => boolean): void {
+    try {
+      if (closed) return;
+      if (stillCurrent && !stillCurrent()) return;
+      dropConnectedClient(server);
+      resetRetryCounters(server);
+      enterSlowFailure(server, 'error', 'unexpected');
+    } catch {
+      // Recording a failure must never become another unhandled rejection;
+      // server state is updated best-effort before any log call.
+    }
+  }
+
   function handleToolsChanged(server: ServerRuntime, client: McpUpstreamClient, attemptId: number): void {
     if (closed || server.state !== 'connected' || server.client !== client || server.clientAttempt !== attemptId) return;
     if (server.refreshing) {
       server.refreshQueued = true;
       return;
     }
-    void refreshTools(server, client, attemptId);
+    void refreshTools(server, client, attemptId).catch(() => {
+      handleUnexpectedFailure(
+        server,
+        () => server.state === 'connected' && server.client === client && server.clientAttempt === attemptId,
+      );
+    });
   }
 
   function handleConnectionUnhealthy(
@@ -770,7 +788,9 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
 
   function startAttempt(server: ServerRuntime, attemptOptions: { fromSlowRetry?: boolean } = {}): void {
     if (closed || server.attemptRunning) return;
-    void runAttempt(server, attemptOptions).catch(() => {});
+    void runAttempt(server, attemptOptions).catch(() => {
+      handleUnexpectedFailure(server);
+    });
   }
 
   for (const declaration of declarations) {

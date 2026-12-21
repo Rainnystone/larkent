@@ -828,6 +828,67 @@ describe('MCP hub', () => {
     expect(JSON.stringify(sink.entries)).not.toContain('stream-unavailable-sentinel');
   });
 
+  it('moves to the error state when a tools refresh fails unexpectedly', async () => {
+    let trigger!: () => void;
+    let lists = 0;
+    const factory: McpClientFactory = () => ({
+      async connect() {},
+      async listTools() {
+        lists += 1;
+        if (lists === 1) return [{ name: 'first', inputSchema: { type: 'object', properties: {} } }];
+        return undefined as never;
+      },
+      async callTool() { return { content: [], isError: false }; },
+      async close() {},
+      onToolsChanged(handler) { trigger = handler; },
+    });
+    const root = await pluginRoot('alpha', { drive: { transport: 'streamable-http', url: 'http://127.0.0.1:9/mcp' } });
+    const catalog = await PluginCatalog.load([root]);
+    const sink = logSink();
+    const hub = createHub(catalog, { servers: { 'alpha:drive': { enabled: true } } }, {
+      clientFactory: factory,
+      logger: sink.logger,
+    });
+    await waitFor(() => hub.status()[0]?.state === 'connected', 5000, 'fake client connected');
+    expect(hub.listExposedTools()).toHaveLength(1);
+    trigger();
+    await waitFor(
+      () => hub.status()[0]?.state === 'error' && hub.status()[0]?.reason === 'unexpected',
+      2000,
+      'unexpected refresh failure surfaced',
+    );
+    expect(hub.status()[0]).toMatchObject({ state: 'error', reason: 'unexpected', toolCount: 0 });
+    expect(hub.listExposedTools()).toEqual([]);
+    expect(sink.entries.some(entry => entry.fields.state === 'error' && entry.fields.reason === 'unexpected')).toBe(true);
+  });
+
+  it('moves to the error state when an attempt fails unexpectedly after connecting', async () => {
+    const factory: McpClientFactory = () => ({
+      async connect() {},
+      async listTools() { return [{ name: 'first', inputSchema: { type: 'object', properties: {} } }]; },
+      async callTool() { return { content: [], isError: false }; },
+      async close() {},
+    });
+    const root = await pluginRoot('alpha', { drive: { transport: 'streamable-http', url: 'http://127.0.0.1:9/mcp' } });
+    const catalog = await PluginCatalog.load([root]);
+    const logger: McpHubLogger = {
+      info(event, fields = {}) {
+        if (event === 'state' && fields.state === 'connected') throw new Error('synthetic logger failure');
+      },
+    };
+    const hub = createHub(catalog, { servers: { 'alpha:drive': { enabled: true } } }, {
+      clientFactory: factory,
+      logger,
+    });
+    await waitFor(
+      () => hub.status()[0]?.state === 'error' && hub.status()[0]?.reason === 'unexpected',
+      2000,
+      'unexpected attempt failure surfaced',
+    );
+    expect(hub.status()[0]).toMatchObject({ state: 'error', reason: 'unexpected', toolCount: 0 });
+    expect(hub.listExposedTools()).toEqual([]);
+  });
+
   it('closes idempotently, aborts in-flight calls, clears tools and bounds hanging client closes', async () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
