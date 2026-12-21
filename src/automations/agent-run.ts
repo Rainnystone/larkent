@@ -1,5 +1,5 @@
 import { bridgeToolInstructions } from '../bridge-tools/prompt';
-import type { ToolRunContext } from '../bridge-tools/server';
+import type { ToolMcpAccessor, ToolRunContext } from '../bridge-tools/server';
 import type { PluginCatalog } from '../plugins/catalog';
 import { capabilityForProfile } from '../agent/capability';
 import { buildAgentPrompt } from '../agent/prompt';
@@ -149,6 +149,7 @@ export function automationScopeForReply(
 export interface AgentFireRuntime extends AutomationDeliveryDeps {
   executor: RunExecutor;
   pluginCatalog: PluginCatalog;
+  mcp?: ToolMcpAccessor;
   sessions: SessionStore;
   sessionCatalog?: SessionCatalog;
   workspaces: WorkspaceStore;
@@ -200,6 +201,7 @@ async function runAutomationAgentFireBody(
 
   const toolContext: ToolRunContext = {
     catalog: runtime.pluginCatalog, profile: runtime.profile, chatId: fire.chatId, actorId: fire.createdBy,
+    ...(runtime.mcp ? { mcp: runtime.mcp } : {}),
     runType: 'automation', store: runtime.automations, journal: runtime.journal,
     timezone: runtime.profileConfig.automations.timezone, agentTasks: runtime.profileConfig.automations.agentTasks,
     cwd, now: runtime.now, availability: () => 'automation-management-unavailable-in-run',

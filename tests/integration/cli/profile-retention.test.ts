@@ -207,6 +207,36 @@ describe('profile retention and export', () => {
     expect(secretExport.profiles.claude?.accounts.app.secret).toBe('plain-secret');
   });
 
+  it('redacts MCP server credentials unless --include-secrets --yes is given', async () => {
+    const root = await makeRoot();
+    await writeProfiles(root, 'claude', ['claude']);
+    const rootConfig = await readRoot(root);
+    rootConfig.profiles.claude!.mcp = {
+      enabled: true,
+      servers: {
+        'fixture-mcp:echo': { enabled: true, auth: 'plain-mcp-secret' },
+        'fixture-mcp:header': { enabled: true, auth: { source: 'env', id: 'MCP_HEADER_TOKEN' } },
+        'fixture-mcp:open': { enabled: true },
+      },
+    };
+    await writeJson(join(root, 'config.json'), rootConfig);
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: string) => lines.push(line));
+
+    await runProfileExport('claude', { rootDir: root });
+    const safeExport = JSON.parse(lines.pop() ?? '') as RootConfig;
+    await runProfileExport('claude', { rootDir: root, includeSecrets: true, yes: true });
+    const secretExport = JSON.parse(lines.pop() ?? '') as RootConfig;
+
+    expect(JSON.stringify(safeExport)).not.toContain('plain-mcp-secret');
+    expect(JSON.stringify(safeExport)).not.toContain('MCP_HEADER_TOKEN');
+    expect(safeExport.profiles.claude?.mcp?.servers['fixture-mcp:echo']?.auth).toBe('[REDACTED]');
+    expect(safeExport.profiles.claude?.mcp?.servers['fixture-mcp:header']?.auth).toBe('[REDACTED]');
+    expect(safeExport.profiles.claude?.mcp?.servers['fixture-mcp:open']).toEqual({ enabled: true });
+    expect(secretExport.profiles.claude?.mcp?.servers['fixture-mcp:echo']?.auth).toBe('plain-mcp-secret');
+    expect(secretExport.profiles.claude?.mcp?.servers['fixture-mcp:header']?.auth).toEqual({ source: 'env', id: 'MCP_HEADER_TOKEN' });
+  });
+
   it('materializes keystore app secret only when exporting with secrets', async () => {
     const root = await makeRoot();
     await writeProfiles(root, 'claude', ['claude']);

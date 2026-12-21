@@ -146,6 +146,20 @@ Deployment hosts are separate from agent kinds. Claude Code, Codex CLI, Kimi Cod
 - **not-in-chat**: Feishu send/reply/patch codes `230002` (bot outside the group) and `232009` (chat dissolved). Distinct from a gone card (`isGoneMessage` / 404 / other gone-message codes).
 - **automation creator** (`createdBy`): the person whose message created the automation. **bot owner** is `isBotOwner()` (formerly `isCreator()`).
 
+## MCP capability
+
+- **MCP server declaration**: one entry under a bridge plugin manifest's `mcpServers`: server name, Streamable HTTP endpoint URL, and whether/how it authenticates.
+- **qualified MCP server id**: `<plugin-name>:<server-name>`; the key used by profile bindings and tool naming.
+- **MCP server binding**: a profile config entry for one qualified MCP server id, carrying `enabled` and the optional `auth` SecretInput.
+- **bound MCP server**: a declaration from the profile's startup plugin snapshot paired with its profile binding.
+- **MCP hub**: the profile-scoped module that owns upstream MCP client sessions, credentials, tool discovery, invocation, reconnection and status.
+- **exposed MCP tool**: a tool from a bound server as offered to an agent, with a deterministic, collision-free name mapped to its upstream server and original tool name.
+- **run MCP endpoint**: the per-run stdio descriptor that lets a native-capable CLI launch the MCP proxy.
+- **MCP proxy**: the run-scoped stdio MCP server process that relays MCP requests to the hub.
+- **run MCP credential**: the opaque, per-run credential the proxy presents to the hub loopback endpoint; revoked when the run settles.
+
+Avoid calling these "MCP client service", "gateway" or "connector" in code, tests or docs.
+
 ## Words we do not use
 
 - "default agent". There is none.

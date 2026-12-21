@@ -15,6 +15,8 @@ import { automationButton, automationClick } from '../helpers/automation-tool-ha
 import { installBridgeContractCli } from '../helpers/bridge-contract-cli';
 import type { buildToolProcess } from '../helpers/bridge-tool-process';
 import { writeExternalPlugin } from '../helpers/external-plugin';
+import { startTestMcpServer } from '../helpers/mcp-test-server';
+import { writeMcpPlugin } from '../helpers/mcp-plugin';
 import { createRecordingLarkChannel } from '../helpers/recording-lark-channel';
 import type { PinAgentKind } from '../helpers/scripted-jsonl-cli';
 import { createTmpProfile } from '../helpers/tmp-profile';
@@ -70,7 +72,18 @@ export function registerSevenCliContract(input: SevenCliContractDeps): void {
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     const runtime = await installBridgeContractCli(tmp.root, kind);
     const external = await writeExternalPlugin(join(tmp.root, 'package & scripts with spaces'));
-    await writeFile(join(tmp.root, 'plugins.json'), JSON.stringify({ schemaVersion: 1, packages: [external] }));
+    const mcpServer = await startTestMcpServer({
+      tools: [{
+        name: 'echo',
+        description: 'Echo synthetic contract input',
+        inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+        handler: args => ({ content: [{ type: 'text', text: 'mcp-echo:' + String(args.text) }], isError: false, structuredContent: { echoed: args.text } }),
+      }],
+    });
+    cleanup.push(() => mcpServer.close());
+    const mcpPlugin = join(tmp.root, 'mcp plugin & contract');
+    await writeMcpPlugin(mcpPlugin, { echo: { transport: 'streamable-http', url: mcpServer.url } }, { name: 'fixture-mcp' });
+    await writeFile(join(tmp.root, 'plugins.json'), JSON.stringify({ schemaVersion: 1, packages: [external, mcpPlugin] }));
     const nativeHome = join(tmp.root, 'native home'); await mkdir(nativeHome);
     const nativeMarker = join(nativeHome, 'native-plugin.json');
     await writeFile(nativeMarker, '{"syntheticNativePlugin":"enabled"}');
@@ -82,6 +95,7 @@ export function registerSevenCliContract(input: SevenCliContractDeps): void {
     });
     if (kind === 'claude' || kind === 'codex') cfg.permissions = { defaultAccess: 'workspace', maxAccess: 'workspace' };
     cfg.automations = { enabled: true, agentTasks: true, timezone: 'Asia/Shanghai' }; cfg.workspaces.default = tmp.workspace;
+    cfg.mcp = { enabled: true, servers: { 'fixture-mcp:echo': { enabled: true } } };
     const config = join(tmp.root, 'profile & config.json');
     const larkCliConfigDir = join(tmp.profile, 'lark cli & config'); await mkdir(larkCliConfigDir);
     const real = createRuntimeAgent(cfg, { profileDir: tmp.profile, rootDir: tmp.root, profile: 'synthetic', configPath: config, larkCliConfigDir });
@@ -131,9 +145,25 @@ export function registerSevenCliContract(input: SevenCliContractDeps): void {
       expect(await channel.handlers.cardAction?.(automationClick(draftConfirmationDelivery(draft).messageId!, automationButton(card.content, op)))).toMatchObject({ toast: { type: 'success' } });
     };
 
-    await runtime.plan({ mode: 'create', now }); await send();
+    await runtime.plan({ mode: 'create', now, mcp: 'from-create' }); await send();
     const created = await finish();
     expectResumeArgv(kind, created.argv, undefined, created.acpSessionRequest);
+    expect(created.mcp).toBeTruthy();
+    expect(created.mcp.list).toMatchObject({ version: 1, category: 'ok', code: 'tools' });
+    const exposed = created.mcp.list.data.tools.find((tool: any) => tool.server === 'fixture-mcp:echo');
+    expect(exposed).toMatchObject({
+      server: 'fixture-mcp:echo',
+      description: 'Echo synthetic contract input',
+      inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+    });
+    expect(created.mcp.tool).toBe(exposed.name);
+    expect(created.mcp.result).toMatchObject({
+      version: 1, category: 'ok', code: 'result',
+      data: { isError: false, content: [{ type: 'text', text: 'mcp-echo:from-create' }], structuredContent: { echoed: 'from-create' } },
+    });
+    expect(created.instructions).toContain('mcp.list');
+    expect(created.instructions).toContain('mcp.call');
+    expect(created.instructions).not.toContain(exposed.name);
     expect(runs[0]!.resumeHandle).toBeUndefined();
     expect(calls(created, 'automation.create')).toMatchObject([{ category: 'validation-failed', code: 'invalid-params' }, { category: 'waiting-confirmation' }, { category: 'waiting-confirmation' }]);
     expect(calls(created, 'automation.preview')).toMatchObject(CORRECTED_PREVIEW);

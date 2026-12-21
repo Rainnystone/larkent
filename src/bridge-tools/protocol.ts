@@ -18,6 +18,7 @@ export function record(value: unknown): Record<string, unknown> | undefined {
 export const TOOL_OPERATIONS = [
   'plugins.list', 'plugins.inspect', 'plugins.read', 'automation.schema', 'automation.list', 'automation.preview',
   'automation.create', 'automation.replace', 'automation.delete', 'automation.pause', 'automation.resume', 'automation.operation.get',
+  'mcp.list', 'mcp.call',
 ] as const;
 
 export const TOOL_REQUEST_SCHEMA = {
@@ -35,6 +36,12 @@ export const TOOL_REQUEST_SCHEMA = {
         reference: { type: 'string', description: 'Exact package reference from discovery or ambiguity candidates; stale references are rejected' },
       },
     },
+    mcpCallParams: {
+      type: 'object', additionalProperties: false, required: ['tool'], properties: {
+        tool: { type: 'string', minLength: 1, description: 'Exposed MCP tool name from mcp.list' },
+        arguments: { type: 'object', description: 'Arguments object for the selected MCP tool' },
+      },
+    },
   },
   type: 'object', additionalProperties: false, required: ['version', 'operation'],
   properties: {
@@ -43,5 +50,6 @@ export const TOOL_REQUEST_SCHEMA = {
   allOf: [
     { if: { properties: { operation: { const: 'plugins.read' } } }, then: { required: ['params'], properties: { params: { $ref: '#/$defs/pluginReadParams' } } } },
     { if: { properties: { operation: { const: 'plugins.inspect' } } }, then: { required: ['params'], properties: { params: { $ref: '#/$defs/pluginInspectParams' } } } },
+    { if: { properties: { operation: { const: 'mcp.call' } } }, then: { required: ['params'], properties: { params: { $ref: '#/$defs/mcpCallParams' } } } },
   ],
 };

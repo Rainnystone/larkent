@@ -6,9 +6,26 @@ import { resolveExecutablePath } from '../platform/executable';
 
 interface SkillContent { id: string; name: string; aliases: string[]; resource: string; available: boolean; diagnostics: PluginDiagnostic[] }
 interface Resource { content: Buffer; path: string }
-interface Plugin { id: string; aliases: string[]; version: string; description: string; diagnostics: PluginDiagnostic[]; skills: SkillContent[]; files: Map<string, Resource>; reference: string; base: string; manifest: string; contentRoots: string[]; scopes: string[]; directories: string[] }
+interface Plugin { id: string; aliases: string[]; version: string; description: string; diagnostics: PluginDiagnostic[]; skills: SkillContent[]; mcpServers: McpServerSummary[]; mcpDeclarations: McpServerDeclaration[]; files: Map<string, Resource>; reference: string; base: string; manifest: string; contentRoots: string[]; scopes: string[]; directories: string[] }
 export interface CatalogResult { code: string; data?: unknown }
 export interface PluginDiagnostic { code: string; plugin?: string; detail?: string; skill?: string; root?: string }
+export type McpAuthDeclaration =
+  | { type: 'bearer' }
+  | { type: 'header'; headerName: string; prefix?: string };
+export interface McpServerDeclaration {
+  id: string;
+  plugin: string;
+  name: string;
+  transport: 'streamable-http';
+  url: string;
+  auth?: McpAuthDeclaration;
+}
+export interface McpServerSummary {
+  name: string;
+  transport: string | null;
+  auth: 'none' | 'bearer' | 'header' | 'invalid';
+  diagnostics: PluginDiagnostic[];
+}
 
 /** A deployment snapshot. Contents are read once, so a run cannot mix package versions. */
 export class PluginCatalog {
@@ -53,39 +70,66 @@ export class PluginCatalog {
         const metadata = extension(manifest.larkent);
         const version = manifest.version ?? metadata.revision;
         if (typeof manifest.name !== 'string' || !/^[a-z][a-z0-9-]*$/.test(manifest.name) || typeof version !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(version)
-          || typeof manifest.description !== 'string' || !manifest.description.trim()
-          || !(typeof manifest.skills === 'string' || Array.isArray(manifest.skills) && manifest.skills.length && manifest.skills.every((p: unknown) => typeof p === 'string'))) {
+          || typeof manifest.description !== 'string' || !manifest.description.trim()) {
           throw new Error('invalid-metadata');
         }
+        const pluginName = manifest.name as string;
+        // Each capability is validated independently: a malformed skills or
+        // mcpServers declaration disables only that capability and reports a
+        // visible diagnostic; security failures (identity, path escapes) still
+        // reject the package.
+        const skillsShapeValid = manifest.skills === undefined
+          || typeof manifest.skills === 'string'
+          || Array.isArray(manifest.skills) && manifest.skills.length > 0 && manifest.skills.every((p: unknown) => typeof p === 'string');
+        const skillsDiagnostics: PluginDiagnostic[] = [];
+        if (!skillsShapeValid) {
+          if (Array.isArray(manifest.skills)) {
+            for (const entry of manifest.skills) {
+              if (typeof entry === 'string' && !validPath(entry)) throw new Error('invalid-path');
+            }
+          }
+          skillsDiagnostics.push({ code: 'invalid-skills', plugin: pluginName, detail: 'skills' });
+        }
+        const mcp = parseMcpServers(pluginName, manifest.mcpServers);
         const directories: string[] = [];
-        if (Array.isArray(manifest.skills)) {
-          for (const path of manifest.skills) directories.push(await inside(base, path));
-        } else {
-          const skillsRoot = await inside(base, manifest.skills);
-          for (const entry of (await readdir(skillsRoot, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-            if (entry.isDirectory() || entry.isSymbolicLink()) directories.push(join(skillsRoot, entry.name));
+        if (skillsShapeValid && manifest.skills !== undefined) {
+          if (Array.isArray(manifest.skills)) {
+            for (const path of manifest.skills) directories.push(await inside(base, path));
+          } else {
+            const skillsRoot = await inside(base, manifest.skills as string);
+            for (const entry of (await readdir(skillsRoot, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
+              if (entry.isDirectory() || entry.isSymbolicLink()) directories.push(join(skillsRoot, entry.name));
+            }
           }
         }
         const skills: SkillContent[] = [];
-        const unsupported = ['mcpServers', 'hooks', 'apps', 'agents'].filter(key => manifest[key] !== undefined)
-          .map(detail => ({ code: 'unsupported-content', plugin: manifest.name as string, detail }));
-        diagnostics.push(...unsupported);
+        const unsupported = ['hooks', 'apps', 'agents'].filter(key => manifest[key] !== undefined)
+          .map(detail => ({ code: 'unsupported-content', plugin: pluginName, detail }));
+        const capabilityDiagnostics = [...unsupported, ...skillsDiagnostics, ...mcp.diagnostics];
         for (const directory of directories) {
           const name = basename(directory);
           if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error('invalid-skill-name');
           const resource = relative(base, join(directory, 'SKILL.md')).split(sep).join('/');
           const problems = await requirements([...metadata.requires, ...(metadata.skills[name]?.requires ?? [])]);
-          skills.push({ id: `${manifest.name}:${name}`, name, aliases: metadata.skills[name]?.aliases ?? [], resource, available: !problems.length, diagnostics: problems });
+          skills.push({ id: `${pluginName}:${name}`, name, aliases: metadata.skills[name]?.aliases ?? [], resource, available: !problems.length, diagnostics: problems });
         }
-        if (!skills.length) throw new Error('missing-skills');
-        if (Object.keys(metadata.skills).some(name => !skills.some(skill => skill.name === name))) throw new Error('invalid-metadata');
+        if (!skills.length && mcp.declarations.length === 0) {
+          if (manifest.skills === undefined || !skillsShapeValid || mcp.containerInvalid || mcp.declared) {
+            throw new Error('invalid-metadata');
+          }
+          throw new Error('missing-skills');
+        }
+        if (skillsShapeValid && Object.keys(metadata.skills).some(name => !skills.some(skill => skill.name === name))) throw new Error('invalid-metadata');
         for (const name of new Set(skills.filter(s => skills.filter(other => other.name === s.name).length > 1).map(s => s.name))) {
           const diagnostic = { code: 'skill-conflict', plugin: manifest.name, skill: name };
           diagnostics.push(diagnostic);
           for (const skill of skills.filter(s => s.name === name)) { skill.available = false; skill.diagnostics.push(diagnostic); }
         }
         const files = new Map<string, Resource>();
-        const declared = [...(Array.isArray(manifest.skills) ? manifest.skills as string[] : [manifest.skills]), ...metadata.resources];
+        const declaredSkills = !skillsShapeValid || manifest.skills === undefined
+          ? []
+          : Array.isArray(manifest.skills) ? manifest.skills as string[] : [manifest.skills as string];
+        const declared = [...declaredSkills, ...metadata.resources];
         const scopes = declared.map(path => resolve(base, path));
         const contentRoots = scopes.map(directory => relative(base, directory).split(sep).join('/') || '.');
         const directoryNames = new Set<string>();
@@ -95,7 +139,8 @@ export class PluginCatalog {
         for (const [resource, file] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
           hash.update(JSON.stringify([resource, file.path, createHash('sha256').update(file.content).digest('hex')]));
         }
-        plugins.push({ id: manifest.name, aliases: metadata.aliases, version, description: manifest.description, diagnostics: unsupported, skills, files, reference: hash.digest('hex'), base, manifest: manifestText, contentRoots, scopes, directories: [...directoryNames].sort() });
+        diagnostics.push(...capabilityDiagnostics);
+        plugins.push({ id: pluginName, aliases: metadata.aliases, version, description: manifest.description, diagnostics: capabilityDiagnostics, skills, mcpServers: mcp.summaries, mcpDeclarations: mcp.declarations, files, reference: hash.digest('hex'), base, manifest: manifestText, contentRoots, scopes, directories: [...directoryNames].sort() });
       } catch (err) {
         const code = err instanceof Error && ['missing-root', 'invalid-root', 'missing-manifest', 'invalid-manifest', 'invalid-metadata', 'invalid-skill-name', 'missing-skills', 'missing-skill-content', 'invalid-path'].includes(err.message)
           ? err.message : 'invalid-package';
@@ -129,9 +174,14 @@ export class PluginCatalog {
     }));
     const status = availability(skills);
     return { id: plugin.id, version: plugin.version, root: plugin.base, description: plugin.description, reference: plugin.reference,
-      availability: status === 'available' && diagnostics.length ? 'partial' as const : status, diagnostics, skills };
+      availability: status === 'available' && diagnostics.length ? 'partial' as const : status, diagnostics, skills,
+      ...(plugin.mcpServers.length ? { mcpServers: plugin.mcpServers } : {}) };
   }
   private conflicted(id: string): boolean { return this.plugins.filter(p => p.id === id).length > 1; }
+  /** Full declarations for the profile MCP hub; conflicted plugins expose nothing active. */
+  mcpDeclarations(): readonly McpServerDeclaration[] {
+    return this.plugins.filter(plugin => !this.conflicted(plugin.id)).flatMap(plugin => plugin.mcpDeclarations);
+  }
   /** Business bindings use canonical IDs; discovery aliases cannot shadow them. */
   async isAvailable(id: string): Promise<boolean> {
     const matches = this.plugins.filter(p => p.id === id);
@@ -242,6 +292,132 @@ async function requirements(input: Requirement[]): Promise<PluginDiagnostic[]> {
     }
   }
   return result;
+}
+
+const MCP_SERVER_NAME_RE = /^[a-z][a-z0-9-]*$/;
+const MCP_URL_MAX_LENGTH = 2048;
+const MCP_AUTH_HEADER_NAME_MAX_LENGTH = 128;
+const MCP_AUTH_PREFIX_MAX_LENGTH = 128;
+const MCP_TRANSPORT_DIAGNOSTIC_MAX_LENGTH = 64;
+const HTTP_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const RESERVED_MCP_HEADER_NAMES = new Set([
+  'host', 'content-length', 'content-type', 'accept', 'connection', 'transfer-encoding',
+  'upgrade', 'te', 'trailer', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id',
+]);
+
+interface ParsedMcpServers {
+  declared: boolean;
+  declarations: McpServerDeclaration[];
+  summaries: McpServerSummary[];
+  diagnostics: PluginDiagnostic[];
+  containerInvalid: boolean;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validMcpUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || !value || value.length > MCP_URL_MAX_LENGTH) return false;
+  if (/[\s\x00-\x1f\x7f]/.test(value)) return false;
+  if (value.includes('?') || value.includes('#')) return false;
+  let parsed: URL;
+  try { parsed = new URL(value); } catch { return false; }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+  if (parsed.protocol === 'https:') return Boolean(parsed.hostname);
+  if (parsed.protocol === 'http:') return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
+  return false;
+}
+
+function reservedMcpHeader(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.startsWith('proxy-') || RESERVED_MCP_HEADER_NAMES.has(lower);
+}
+
+function parseMcpAuth(
+  value: unknown,
+  report: (label: string) => void,
+): { auth?: McpAuthDeclaration; type: McpServerSummary['auth'] } {
+  if (value === undefined) return { type: 'none' };
+  if (!isPlainRecord(value)) { report('auth'); return { type: 'invalid' }; }
+  const keys = Object.keys(value);
+  if (value.type === 'bearer') {
+    if (keys.some(key => key !== 'type')) { report('auth'); return { type: 'bearer' }; }
+    return { auth: { type: 'bearer' }, type: 'bearer' };
+  }
+  if (value.type === 'header') {
+    let valid = true;
+    if (keys.some(key => !['type', 'headerName', 'prefix'].includes(key))) { report('auth'); valid = false; }
+    const headerName = value.headerName;
+    if (typeof headerName !== 'string' || headerName.length === 0 || headerName.length > MCP_AUTH_HEADER_NAME_MAX_LENGTH
+      || !HTTP_TOKEN_RE.test(headerName) || reservedMcpHeader(headerName)) {
+      report('auth.headerName'); valid = false;
+    }
+    const prefix = value.prefix;
+    if (prefix !== undefined && (typeof prefix !== 'string' || prefix.length > MCP_AUTH_PREFIX_MAX_LENGTH || /[\x00-\x1f\x7f]/.test(prefix))) {
+      report('auth.prefix'); valid = false;
+    }
+    return valid
+      ? { auth: { type: 'header', headerName: headerName as string, ...(prefix !== undefined ? { prefix: prefix as string } : {}) }, type: 'header' }
+      : { type: 'header' };
+  }
+  report('auth');
+  return { type: 'invalid' };
+}
+
+function parseMcpServers(plugin: string, value: unknown): ParsedMcpServers {
+  if (value === undefined) return { declared: false, declarations: [], summaries: [], diagnostics: [], containerInvalid: false };
+  // A wrong container shape (including a path-like string such as
+  // './.mcp.json') is an unsupported MCP declaration shape: it disables only
+  // the MCP capability, is diagnosed by field name and never reads a file.
+  if (!isPlainRecord(value)) {
+    return {
+      declared: false,
+      declarations: [],
+      summaries: [],
+      diagnostics: [{ code: 'invalid-mcp-servers', plugin, detail: 'mcpServers' }],
+      containerInvalid: true,
+    };
+  }
+  const declared = Object.keys(value).length > 0;
+  const declarations: McpServerDeclaration[] = [];
+  const summaries: McpServerSummary[] = [];
+  const diagnostics: PluginDiagnostic[] = [];
+  for (const [name, rawEntry] of Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) {
+    const problems: PluginDiagnostic[] = [];
+    const report = (code: string, detail: string) => { problems.push({ code, plugin, detail }); };
+    if (!MCP_SERVER_NAME_RE.test(name)) {
+      report('invalid-mcp-server', `${name}:name`);
+      summaries.push({ name, transport: null, auth: 'invalid', diagnostics: problems });
+      diagnostics.push(...problems);
+      continue;
+    }
+    if (!isPlainRecord(rawEntry)) {
+      report('invalid-mcp-server', name);
+      summaries.push({ name, transport: null, auth: 'invalid', diagnostics: problems });
+      diagnostics.push(...problems);
+      continue;
+    }
+    for (const key of Object.keys(rawEntry)) {
+      if (!['transport', 'url', 'auth'].includes(key)) report('invalid-mcp-server', `${name}:${key}`);
+    }
+    let transport: string | null = null;
+    if (typeof rawEntry.transport === 'string') {
+      transport = rawEntry.transport.slice(0, MCP_TRANSPORT_DIAGNOSTIC_MAX_LENGTH);
+      if (rawEntry.transport !== 'streamable-http') report('unsupported-mcp-transport', `${name}:${transport}`);
+    } else report('invalid-mcp-server', `${name}:transport`);
+    if (!validMcpUrl(rawEntry.url)) report('invalid-mcp-server', `${name}:url`);
+    const auth = parseMcpAuth(rawEntry.auth, label => report('invalid-mcp-server', `${name}:${label}`));
+    summaries.push({ name, transport, auth: auth.type, diagnostics: problems });
+    diagnostics.push(...problems);
+    if (!problems.length) {
+      declarations.push({
+        id: `${plugin}:${name}`, plugin, name, transport: 'streamable-http', url: rawEntry.url as string,
+        ...(auth.auth ? { auth: auth.auth } : {}),
+      });
+    }
+  }
+  return { declared, declarations, summaries, diagnostics, containerInvalid: false };
 }
 
 function validPath(path: string): boolean {
