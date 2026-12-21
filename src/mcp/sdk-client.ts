@@ -46,6 +46,8 @@ function normalizeCallToolResult(result: CallToolResult): McpToolCallResult {
   };
 }
 
+// The SDK's callTool path offers no per-call transport signal, so match each outbound
+// tools/call frame to its pending call and inject the caller's signal as requestSignal.
 interface PendingCall {
   name: string;
   argsKey: string;
@@ -66,17 +68,7 @@ function extractToolCallMessage(message: unknown): { name?: string; argsKey: str
 }
 
 function combineSignals(first: AbortSignal | undefined, second: AbortSignal): AbortSignal {
-  if (!first) return second;
-  const anySignal = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
-  if (typeof anySignal === 'function') return anySignal([first, second]);
-  const controller = new AbortController();
-  const abort = (): void => controller.abort();
-  if (first.aborted || second.aborted) controller.abort();
-  else {
-    first.addEventListener('abort', abort, { once: true });
-    second.addEventListener('abort', abort, { once: true });
-  }
-  return controller.signal;
+  return first ? AbortSignal.any([first, second]) : second;
 }
 
 export function createSdkClientFactory(): McpClientFactory {
@@ -95,6 +87,7 @@ export function createSdkClientFactory(): McpClientFactory {
     const transport = new StreamableHTTPClientTransport(new URL(url), {
       ...(hasHeaders ? { requestInit: { headers } } : {}),
       redirectPolicy: 'same-origin',
+      // The hub owns reconnection/backoff; disable the transport's own retry loop.
       reconnectionOptions: {
         initialReconnectionDelay: 1000,
         maxReconnectionDelay: 1000,

@@ -73,7 +73,6 @@ function logSink(): { entries: Array<{ event: string; fields: Record<string, unk
   const entries: Array<{ event: string; fields: Record<string, unknown> }> = [];
   const logger: McpHubLogger = {
     info: (event, fields = {}) => { entries.push({ event, fields }); },
-    warn: (event, fields = {}) => { entries.push({ event, fields }); },
   };
   return { entries, logger };
 }
@@ -529,6 +528,46 @@ describe('MCP hub', () => {
     expect(JSON.stringify(sink.entries)).not.toContain('stale-token-sentinel');
     expect(JSON.stringify(sink.entries)).not.toContain('unauthorized-body-sentinel');
     expect(seenAuth).toContain('Bearer stale-token-sentinel');
+  });
+
+  it('allows a fresh single auth retry after a transient reconnect failure', async () => {
+    const root = await pluginRoot('alpha', { drive: { transport: 'streamable-http', url: 'http://127.0.0.1:9/mcp', auth: { type: 'bearer' } } });
+    const catalog = await PluginCatalog.load([root]);
+    const clock = manualClock();
+    let resolutions = 0;
+    let attempts = 0;
+    const factory: McpClientFactory = () => {
+      const attempt = ++attempts;
+      return {
+        async connect() {
+          if (attempt === 2) throw { status: 503 };
+          if (attempt === 3) throw { status: 401 };
+        },
+        async listTools() { return [{ name: 'ping', inputSchema: { type: 'object', properties: {} } }]; },
+        async callTool() {
+          if (attempt === 1) throw { status: 401 };
+          return { content: [], isError: false };
+        },
+        async close() {},
+      };
+    };
+    const hub = createHub(catalog, { servers: { 'alpha:drive': { enabled: true, auth: 'ignored' } } }, {
+      logger: logSink().logger,
+      timers: clock.timers,
+      random: () => 0.5,
+      clientFactory: factory,
+      resolveSecret: async () => { resolutions++; return 'token-' + resolutions; },
+      backoff: { initialMs: 100, maxMs: 400 },
+      slowRetry: { initialMs: 1000, maxMs: 2000 },
+    });
+    await waitFor(() => hub.status()[0]?.state === 'connected', 5000, 'initial connect');
+    await expect(hub.callTool(exposedName(hub, 'ping'), {})).rejects.toMatchObject({ code: 'mcp-call-failed', reason: 'http-401' });
+    await waitFor(() => hub.status()[0]?.state === 'reconnecting', 3000, 'transient after auth retry');
+    await waitFor(() => clock.pendingDelays().length === 1 && clock.pendingDelays()[0] === 75, 2000, 'backoff timer');
+    await clock.advance(75);
+    await waitFor(() => hub.status()[0]?.state === 'connected', 2000, 'recovered after second 401');
+    expect(attempts).toBe(4);
+    expect(resolutions).toBe(4);
   });
 
   it('enters auth-required after repeated 403s and retries with capped low-frequency jittered backoff', async () => {

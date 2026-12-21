@@ -382,18 +382,16 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   try {
     const active = isMcpHubActive(pluginCatalog, controls.profileConfig.mcp);
     const profileSecrets = controls.profileConfig.secrets ?? cfg.secrets;
-    mcpHub = createMcpHub({
+    const hub = createMcpHub({
       catalog: pluginCatalog,
       ...(controls.profileConfig.mcp ? { mcp: controls.profileConfig.mcp } : {}),
       ...(profileSecrets ? { secrets: profileSecrets } : {}),
       ...(deps.appPaths ? { secretPaths: { secretsFile: deps.appPaths.secretsFile, keystoreSaltFile: deps.appPaths.keystoreSaltFile } } : {}),
     });
-    if (active) mcpToolAccessor = mcpHub;
+    mcpHub = hub;
+    if (active) mcpToolAccessor = hub;
   } catch {
-    if (mcpHub) void mcpHub.close().catch(() => {});
     log.warn('mcp', 'hub-init-failed', {});
-    mcpHub = undefined;
-    mcpToolAccessor = undefined;
   }
   const outboundTimeoutMs = deps.outboundTimeoutMs ?? OUTBOUND_REQUEST_TIMEOUT_MS;
   let channelForCards: LarkChannel | undefined;

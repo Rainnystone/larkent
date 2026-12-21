@@ -94,7 +94,6 @@ export interface McpHub {
 
 export interface McpHubLogger {
   info(event: string, fields?: Record<string, unknown>): void;
-  warn?(event: string, fields?: Record<string, unknown>): void;
 }
 
 export interface McpHubTimers {
@@ -141,9 +140,9 @@ interface ServerRuntime {
   reason?: string;
   toolCount: number;
   isStatic: boolean;
-  epoch: number;
+  attemptSeq: number;
   client?: McpUpstreamClient;
-  clientEpoch: number;
+  clientAttempt: number;
   inFlightClient?: McpUpstreamClient;
   connectionAbort?: AbortController;
   attemptRunning: boolean;
@@ -308,16 +307,22 @@ function classifyFailure(error: unknown, context: { timedOut: boolean }): Failur
   return { category: 'protocol', reason: 'unexpected' };
 }
 
+function hasActiveBindings(
+  declarations: readonly McpServerDeclaration[],
+  servers?: Record<string, McpServerBinding>,
+): boolean {
+  return declarations.some(declaration => {
+    const binding = servers?.[declaration.id];
+    return binding !== undefined && binding.enabled !== false;
+  });
+}
+
 export function isMcpHubActive(
   catalog: Pick<PluginCatalog, 'mcpDeclarations'>,
   mcp?: McpConfig,
 ): boolean {
   if (mcp?.enabled === false) return false;
-  const servers = mcp?.servers ?? {};
-  return catalog.mcpDeclarations().some(declaration => {
-    const binding = servers[declaration.id];
-    return binding !== undefined && binding.enabled !== false;
-  });
+  return hasActiveBindings(catalog.mcpDeclarations(), mcp?.servers);
 }
 
 export function createMcpHub(options: CreateMcpHubOptions): McpHub {
@@ -359,10 +364,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
   let closed = false;
   let closePromise: Promise<void> | undefined;
 
-  const active = mcpEnabled && declarations.some(declaration => {
-    const binding = mcpServers[declaration.id];
-    return binding !== undefined && binding.enabled !== false;
-  });
+  const active = mcpEnabled && hasActiveBindings(declarations, mcpServers);
 
   function rebuildExposed(): void {
     const requests: Array<{
@@ -500,10 +502,9 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
   }
 
   function dropConnectedClient(server: ServerRuntime, excludeCall?: ActiveCall): void {
-    server.epoch += 1;
     const client = server.client;
     server.client = undefined;
-    server.clientEpoch = 0;
+    server.clientAttempt = 0;
     server.tools = [];
     server.toolCount = 0;
     const abort = server.connectionAbort;
@@ -523,9 +524,23 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     disposeClientQuietly(client);
   }
 
+  function resetRetryCounters(server: ServerRuntime): void {
+    server.retryAttempt = 0;
+    server.slowRetryAttempt = 0;
+  }
+
+  function reconnectAfterAuth(server: ServerRuntime, reason: string, excludeCall?: ActiveCall): void {
+    dropConnectedClient(server, excludeCall);
+    server.authRetryUsed = true;
+    resetRetryCounters(server);
+    setServerState(server, 'connecting', reason);
+    startAttempt(server, { fromSlowRetry: true });
+  }
+
   function enterTransientFailure(server: ServerRuntime, reason: string): void {
     server.retryAttempt += 1;
     server.slowRetryAttempt = 0;
+    server.authRetryUsed = false;
     setServerState(server, 'reconnecting', reason);
     scheduleRetry(server, computeRetryDelay(backoff, server.retryAttempt, random), false);
   }
@@ -542,21 +557,21 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     scheduleRetry(server, computeRetryDelay(slowRetry, server.slowRetryAttempt, random), true);
   }
 
-  function handleToolsChanged(server: ServerRuntime, client: McpUpstreamClient, epoch: number): void {
-    if (closed || server.state !== 'connected' || server.client !== client || server.clientEpoch !== epoch) return;
+  function handleToolsChanged(server: ServerRuntime, client: McpUpstreamClient, attemptId: number): void {
+    if (closed || server.state !== 'connected' || server.client !== client || server.clientAttempt !== attemptId) return;
     if (server.refreshing) {
       server.refreshQueued = true;
       return;
     }
-    void refreshTools(server, client, epoch);
+    void refreshTools(server, client, attemptId);
   }
 
-  async function refreshTools(server: ServerRuntime, client: McpUpstreamClient, epoch: number): Promise<void> {
+  async function refreshTools(server: ServerRuntime, client: McpUpstreamClient, attemptId: number): Promise<void> {
     server.refreshing = true;
     try {
       for (;;) {
         server.refreshQueued = false;
-        if (closed || server.state !== 'connected' || server.client !== client || server.clientEpoch !== epoch) return;
+        if (closed || server.state !== 'connected' || server.client !== client || server.clientAttempt !== attemptId) return;
         const startedAt = timers.now();
         let tools: McpUpstreamTool[];
         try {
@@ -565,30 +580,23 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
             refresh: true,
           });
         } catch (error) {
-          if (closed || server.state !== 'connected' || server.client !== client || server.clientEpoch !== epoch) return;
-          if (server.clientEpoch !== epoch) return;
+          if (closed || server.state !== 'connected' || server.client !== client || server.clientAttempt !== attemptId) return;
           const classification = classifyFailure(error, { timedOut: false });
-          dropConnectedClient(server);
           if (classification.category === 'auth') {
             const status = classification.status ?? 401;
-            const reason = 'http-' + status;
-            server.authRetryUsed = true;
-            server.retryAttempt = 0;
-            server.slowRetryAttempt = 0;
-            setServerState(server, 'connecting', reason);
-            startAttempt(server, { fromSlowRetry: true });
-          } else if (classification.category === 'transient') {
-            server.retryAttempt = 0;
-            server.slowRetryAttempt = 0;
+            reconnectAfterAuth(server, 'http-' + status);
+            return;
+          }
+          dropConnectedClient(server);
+          resetRetryCounters(server);
+          if (classification.category === 'transient') {
             enterTransientFailure(server, classification.reason);
           } else {
-            server.retryAttempt = 0;
-            server.slowRetryAttempt = 0;
             enterSlowFailure(server, 'error', classification.reason, timers.now() - startedAt);
           }
           return;
         }
-        if (closed || server.state !== 'connected' || server.client !== client || server.clientEpoch !== epoch) return;
+        if (closed || server.state !== 'connected' || server.client !== client || server.clientAttempt !== attemptId) return;
         server.tools = tools;
         server.toolCount = tools.length;
         rebuildExposed();
@@ -607,7 +615,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
       let fromSlow = attemptOptions.fromSlowRetry === true;
       for (;;) {
         if (closed) return;
-        const epoch = ++server.epoch;
+        const attemptId = ++server.attemptSeq;
         const controller = new AbortController();
         server.connectionAbort = controller;
         const startedAt = timers.now();
@@ -642,7 +650,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
           }
           createdClient = client;
           server.inFlightClient = client;
-          client.onToolsChanged?.(() => handleToolsChanged(server, client, epoch));
+          client.onToolsChanged?.(() => handleToolsChanged(server, client, attemptId));
           try {
             await client.connect({ signal: controller.signal });
             if (controller.signal.aborted) return { kind: 'aborted' };
@@ -688,11 +696,10 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
           }
           if (server.inFlightClient === client) server.inFlightClient = undefined;
           server.client = client;
-          server.clientEpoch = epoch;
+          server.clientAttempt = attemptId;
           server.connectionAbort = controller;
           server.tools = outcome.tools;
-          server.retryAttempt = 0;
-          server.slowRetryAttempt = 0;
+          resetRetryCounters(server);
           server.authRetryUsed = false;
           server.refreshing = false;
           server.refreshQueued = false;
@@ -770,8 +777,8 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
       ...(reason !== undefined ? { reason } : {}),
       toolCount: 0,
       isStatic,
-      epoch: 0,
-      clientEpoch: 0,
+      attemptSeq: 0,
+      clientAttempt: 0,
       attemptRunning: false,
       authRetryUsed: false,
       retryAttempt: 0,
@@ -829,7 +836,6 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     }
 
     const client = server.client;
-    const epoch = server.clientEpoch;
     const startedAt = timers.now();
     const callController = new AbortController();
     let rejectAbort: (error: Error) => void = () => {};
@@ -885,18 +891,13 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
       logCall(server.id, exposedName, durationMs, 'closed');
       throw new McpCallError('mcp-unavailable', 'closed', server.id);
     }
-    if (record.abortReason === 'external' || signal?.aborted) {
-      logCall(server.id, exposedName, durationMs, 'aborted');
-      throw new McpCallError('mcp-call-failed', 'aborted', server.id);
-    }
-    if (record.abortReason === 'disconnect') {
+    if (record.abortReason === 'external' || record.abortReason === 'disconnect' || signal?.aborted) {
       logCall(server.id, exposedName, durationMs, 'aborted');
       throw new McpCallError('mcp-call-failed', 'aborted', server.id);
     }
     if (record.abortReason === 'timeout') {
       dropConnectedClient(server, record);
-      server.retryAttempt = 0;
-      server.slowRetryAttempt = 0;
+      resetRetryCounters(server);
       enterTransientFailure(server, 'timeout');
       logCall(server.id, exposedName, durationMs, 'timeout');
       throw new McpCallError('mcp-call-failed', 'timeout', server.id);
@@ -905,8 +906,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     const status = httpStatusOf(caught);
     if (status === 404) {
       dropConnectedClient(server, record);
-      server.retryAttempt = 0;
-      server.slowRetryAttempt = 0;
+      resetRetryCounters(server);
       server.authRetryUsed = false;
       setServerState(server, 'reconnecting', 'session-expired');
       scheduleRetry(server, 0, false);
@@ -918,19 +918,13 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     if (classification.category === 'auth') {
       const authStatus = classification.status ?? 401;
       const reason = 'http-' + authStatus;
-      dropConnectedClient(server, record);
-      server.authRetryUsed = true;
-      server.retryAttempt = 0;
-      server.slowRetryAttempt = 0;
-      setServerState(server, 'connecting', reason);
-      startAttempt(server, { fromSlowRetry: true });
+      reconnectAfterAuth(server, reason, record);
       logCall(server.id, exposedName, durationMs, reason);
       throw new McpCallError('mcp-call-failed', reason, server.id);
     }
     if (classification.category === 'transient') {
       dropConnectedClient(server, record);
-      server.retryAttempt = 0;
-      server.slowRetryAttempt = 0;
+      resetRetryCounters(server);
       enterTransientFailure(server, classification.reason);
       logCall(server.id, exposedName, durationMs, classification.reason);
       throw new McpCallError('mcp-call-failed', classification.reason, server.id);
@@ -960,7 +954,6 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
         }
         server.tools = [];
         server.toolCount = 0;
-        server.epoch += 1;
         server.knownNames.clear();
       }
       exposedTools.clear();
