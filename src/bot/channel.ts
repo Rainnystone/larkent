@@ -379,20 +379,6 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   const pluginCatalog = await deploymentPluginCatalog(deps.appPaths?.rootDir ?? dirname(controls.configPath));
   let mcpHub: McpHub | undefined;
   let mcpToolAccessor: ToolMcpAccessor | undefined;
-  try {
-    const active = isMcpHubActive(pluginCatalog, controls.profileConfig.mcp);
-    const profileSecrets = controls.profileConfig.secrets ?? cfg.secrets;
-    const hub = createMcpHub({
-      catalog: pluginCatalog,
-      ...(controls.profileConfig.mcp ? { mcp: controls.profileConfig.mcp } : {}),
-      ...(profileSecrets ? { secrets: profileSecrets } : {}),
-      ...(deps.appPaths ? { secretPaths: { secretsFile: deps.appPaths.secretsFile, keystoreSaltFile: deps.appPaths.keystoreSaltFile } } : {}),
-    });
-    mcpHub = hub;
-    if (active) mcpToolAccessor = hub;
-  } catch {
-    log.warn('mcp', 'hub-init-failed', {});
-  }
   const outboundTimeoutMs = deps.outboundTimeoutMs ?? OUTBOUND_REQUEST_TIMEOUT_MS;
   let channelForCards: LarkChannel | undefined;
   const continuations = createContinuations({
@@ -1069,38 +1055,62 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     controls.meeting = meetingManager;
   }
 
-  await channel.connect();
-  await started.tick();
-  const ownerRefresh = createOwnerRefreshController({
-    controls,
-    source: channel,
-    appId: cfg.accounts.app.id,
-  });
-  await ownerRefresh.start();
-  const knownChatsRefresh = startKnownChatsRefreshTimer(channel, controls);
-
-  const identity = channel.botIdentity;
-  // Late-bind the bot's own IM identity into the agent adapter so the system
-  // prompt can state "this open_id is you" with the real value. Covers both
-  // initial start and credential-swap reconnects (both go through here).
-  if (identity?.openId) {
-    agent.setBotIdentity?.({
-      openId: identity.openId,
-      ...(identity.name ? { name: identity.name } : {}),
+  let ownerRefresh: ReturnType<typeof createOwnerRefreshController> | undefined;
+  let knownChatsRefresh: { stop(): void } | undefined;
+  try {
+    try {
+      const active = isMcpHubActive(pluginCatalog, controls.profileConfig.mcp);
+      const profileSecrets = controls.profileConfig.secrets ?? cfg.secrets;
+      const hub = createMcpHub({
+        catalog: pluginCatalog,
+        ...(controls.profileConfig.mcp ? { mcp: controls.profileConfig.mcp } : {}),
+        ...(profileSecrets ? { secrets: profileSecrets } : {}),
+        ...(deps.appPaths ? { secretPaths: { secretsFile: deps.appPaths.secretsFile, keystoreSaltFile: deps.appPaths.keystoreSaltFile } } : {}),
+      });
+      mcpHub = hub;
+      if (active) mcpToolAccessor = hub;
+    } catch {
+      log.warn('mcp', 'hub-init-failed', {});
+    }
+    await channel.connect();
+    await started.tick();
+    ownerRefresh = createOwnerRefreshController({
+      controls,
+      source: channel,
+      appId: cfg.accounts.app.id,
     });
-  }
-  log.info('ws', 'connected', {
-    bot: identity?.name ?? 'unknown',
-    openId: identity?.openId ?? '-',
-    agent: `${agent.displayName} (${agent.id})`,
-    appId: cfg.accounts.app.id,
-    procId: controls.processId,
-  });
-  console.log('正在监听消息。按 Ctrl+C 退出。\n');
+    await ownerRefresh.start();
+    knownChatsRefresh = startKnownChatsRefreshTimer(channel, controls);
 
-  if (automationsScheduler) await automationsScheduler.start();
-  if (userAuthRenewal) await userAuthRenewal.start();
-  await awaitDeferredBoard(automationsCtl.board);
+    const identity = channel.botIdentity;
+    // Late-bind the bot's own IM identity into the agent adapter so the system
+    // prompt can state "this open_id is you" with the real value. Covers both
+    // initial start and credential-swap reconnects (both go through here).
+    if (identity?.openId) {
+      agent.setBotIdentity?.({
+        openId: identity.openId,
+        ...(identity.name ? { name: identity.name } : {}),
+      });
+    }
+    log.info('ws', 'connected', {
+      bot: identity?.name ?? 'unknown',
+      openId: identity?.openId ?? '-',
+      agent: `${agent.displayName} (${agent.id})`,
+      appId: cfg.accounts.app.id,
+      procId: controls.processId,
+    });
+    console.log('正在监听消息。按 Ctrl+C 退出。\n');
+
+    if (automationsScheduler) await automationsScheduler.start();
+    if (userAuthRenewal) await userAuthRenewal.start();
+    await awaitDeferredBoard(automationsCtl.board);
+
+  } catch (error) {
+    ownerRefresh?.stop();
+    knownChatsRefresh?.stop();
+    await mcpHub?.close().catch(() => {});
+    throw error;
+  }
 
   return {
     channel,
@@ -1132,8 +1142,8 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       const consumers = [...runConsumers];
       activeRuns.pauseNewRuns('bridge-disconnect');
       pool.cancelPending();
-      ownerRefresh.stop();
-      knownChatsRefresh.stop();
+      ownerRefresh?.stop();
+      knownChatsRefresh?.stop();
       started.stop();
       // A reconnect keeps meeting membership while stopping local timers.
       meetingManager?.dispose();

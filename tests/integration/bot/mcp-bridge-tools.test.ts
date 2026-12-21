@@ -11,7 +11,7 @@ import { PluginCatalog } from '../../../src/plugins/catalog';
 import { SessionStore } from '../../../src/session/store';
 import { WorkspaceStore } from '../../../src/workspace/store';
 import { buildToolProcess } from '../../helpers/bridge-tool-process';
-import { startTestMcpServer, type TestMcpServer } from '../../helpers/mcp-test-server';
+import { startTestMcpServer, type TestMcpServer, type TestMcpServerOptions } from '../../helpers/mcp-test-server';
 import { writeMcpPlugin } from '../../helpers/mcp-plugin';
 import { createRecordingLarkChannel } from '../../helpers/recording-lark-channel';
 import { createTmpProfile } from '../../helpers/tmp-profile';
@@ -37,9 +37,10 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function createFixture(options: { mcp?: McpConfig } = {}) {
+async function createFixture(options: { mcp?: McpConfig; authorize?: TestMcpServerOptions['authorize'] } = {}) {
   const tmp = await createTmpProfile('mcp-bridge-'); cleanup.push(tmp.cleanup);
   const server: TestMcpServer = await startTestMcpServer({
+    ...(options.authorize ? { authorize: options.authorize } : {}),
     tools: [{
       name: 'echo',
       description: 'Echo synthetic input',
@@ -335,6 +336,29 @@ it.each([
   expect(instructions.some(entry => entry.includes('mcp.list') || entry.includes('mcp.call'))).toBe(false);
   expect(fixture.server.initializeCount()).toBe(0);
   await disconnect();
+});
+
+it('closes the MCP hub when channel connect fails so no upstream retries remain', { timeout: TEST_TIMEOUT_MS }, async () => {
+  let initializeAttempts = 0;
+  const fixture = await createFixture({
+    mcp: { enabled: true, servers: { 'fixture-mcp:echo': { enabled: true } } },
+    authorize: (context) => {
+      if (context.rpcMethod === 'initialize') {
+        initializeAttempts += 1;
+        return { ok: false, status: 503, body: 'synthetic-unavailable' };
+      }
+      return { ok: true };
+    },
+  });
+  fixture.channel.connect = async () => {
+    await vi.waitFor(() => expect(initializeAttempts).toBeGreaterThan(0), { timeout: 5000 });
+    throw new Error('synthetic connect failure');
+  };
+  await expect(fixture.start(mcpAgent(async () => {}, () => {}))).rejects.toThrow('synthetic connect failure');
+  const attemptsAtFailure = initializeAttempts;
+  expect(attemptsAtFailure).toBeGreaterThan(0);
+  await new Promise(resolve => setTimeout(resolve, 1400));
+  expect(initializeAttempts).toBe(attemptsAtFailure);
 });
 
 it('starts the Feishu channel when hub creation fails', { timeout: TEST_TIMEOUT_MS }, async () => {
