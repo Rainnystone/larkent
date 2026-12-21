@@ -67,6 +67,10 @@ const NOTIFICATION_RECONNECT_OPTIONS = {
   maxRetries: 2,
 };
 
+// Best-effort upstream session termination on close; a server that ignores or
+// rejects DELETE must never delay local shutdown.
+const TERMINATE_SESSION_TIMEOUT_MS = 1_000;
+
 function isNotificationStreamFailure(error: unknown, reconnecting: boolean): boolean {
   if (!(error instanceof Error)) return false;
   if (error.message.startsWith('Maximum reconnection attempts (')) return true;
@@ -189,6 +193,17 @@ export function createSdkClientFactory(): McpClientFactory {
       async close() {
         if (closed) return;
         closed = true;
+        let timerHandle: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            Promise.resolve().then(() => transport.terminateSession()).catch(() => {}),
+            new Promise<void>(resolve => {
+              timerHandle = setTimeout(resolve, TERMINATE_SESSION_TIMEOUT_MS);
+            }),
+          ]);
+        } finally {
+          if (timerHandle !== undefined) clearTimeout(timerHandle);
+        }
         try { await client.close(); } catch { /* ignore */ }
       },
       onToolsChanged(handler) {

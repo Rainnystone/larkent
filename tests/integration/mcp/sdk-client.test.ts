@@ -95,3 +95,58 @@ it('keeps the notification stream alive with bounded reconnect and reports exhau
     await server.close();
   }
 });
+
+it('terminates the upstream session with DELETE when closed and stays idempotent', async () => {
+  const server = await startTestMcpServer({ tools: [{ name: 'ping' }] });
+  const client = createSdkClientFactory()({ serverId: 'alpha:drive', url: server.url, headers: {} });
+  try {
+    await client.connect();
+    await client.listTools();
+    await waitFor(() => server.requests.some(request => request.httpMethod === 'GET' && request.status === 200), 3000, 'sse stream open');
+    await client.close();
+    await client.close();
+    const deletes = server.requests.filter(request => request.httpMethod === 'DELETE');
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]?.sessionId).toEqual(expect.any(String));
+    expect(deletes[0]?.status).toBe(200);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+it('completes local close when DELETE returns 405 or never responds', async () => {
+  const unsupported = await startTestMcpServer({
+    tools: [{ name: 'ping' }],
+    authorize: ({ httpMethod }) => httpMethod === 'DELETE' ? { ok: false, status: 405 } : { ok: true },
+  });
+  const client405 = createSdkClientFactory()({ serverId: 'alpha:drive', url: unsupported.url, headers: {} });
+  try {
+    await client405.connect();
+    await client405.listTools();
+    await client405.close();
+    expect(unsupported.requests.some(request => request.httpMethod === 'DELETE' && request.status === 405)).toBe(true);
+  } finally {
+    await client405.close();
+    await unsupported.close();
+  }
+
+  const hanging = await startTestMcpServer({
+    tools: [{ name: 'ping' }],
+    authorize: ({ httpMethod }) => httpMethod === 'DELETE' ? new Promise<never>(() => {}) : { ok: true },
+  });
+  const clientHang = createSdkClientFactory()({ serverId: 'alpha:drive', url: hanging.url, headers: {} });
+  try {
+    await clientHang.connect();
+    await clientHang.listTools();
+    const started = Date.now();
+    await clientHang.close();
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(hanging.requests.filter(request => request.httpMethod === 'DELETE')).toHaveLength(1);
+    await clientHang.close();
+    expect(hanging.requests.filter(request => request.httpMethod === 'DELETE')).toHaveLength(1);
+  } finally {
+    await clientHang.close();
+    await hanging.close();
+  }
+});
