@@ -8,6 +8,7 @@ import {
   type BackfillNormalizeWarning,
   type MessageReplyMode,
   type SecretsConfig,
+  type SecretInput,
 } from './schema';
 import {
   normalizePermissions,
@@ -158,6 +159,21 @@ export interface KeepAwakeConfig {
   enabled: boolean;
 }
 
+/** Binding for one qualified MCP server id (<plugin>:<server>). */
+export interface McpServerBinding {
+  enabled: boolean;
+  auth?: SecretInput;
+}
+
+/**
+ * Profile-level MCP switches and per-server credential bindings.
+ * Absent when empty/default; `enabled: false` is the global kill switch.
+ */
+export interface McpConfig {
+  enabled: boolean;
+  servers: Record<string, McpServerBinding>;
+}
+
 /** IANA zone of this process, or `UTC` when Intl cannot provide a usable one. */
 export function resolveLocalTimeZone(): string {
   try {
@@ -250,6 +266,8 @@ export interface ProfileConfig {
   automations: AutomationsConfig;
   /** Keep the host awake while this profile is online. See {@link KeepAwakeConfig}. */
   keepAwake: KeepAwakeConfig;
+  /** Plugin-declared MCP server bindings. Omitted when empty/default. */
+  mcp?: McpConfig;
   /** Legacy key. Loaders strip it; interruption notices are always on. */
   reliability?: ReliabilityConfig;
 }
@@ -350,6 +368,7 @@ export function normalizeProfileConfig(input: unknown): ProfileConfig {
     instance?: unknown;
     automations?: unknown;
     keepAwake?: unknown;
+    mcp?: unknown;
     reliability?: unknown;
   };
 
@@ -385,6 +404,7 @@ export function normalizeProfileConfig(input: unknown): ProfileConfig {
   const larkCli = normalizeLarkCli(raw.larkCli);
   const automations = normalizeAutomations(raw.automations);
   const keepAwake = normalizeKeepAwake(raw.keepAwake);
+  const mcp = normalizeMcp(raw.mcp);
   const reliability = normalizeReliability(raw.reliability);
 
   const binaryPath =
@@ -439,6 +459,7 @@ export function normalizeProfileConfig(input: unknown): ProfileConfig {
     larkCli,
     automations,
     keepAwake,
+    ...(mcp ? { mcp } : {}),
     ...(reliability ? { reliability } : {}),
   };
 }
@@ -620,6 +641,91 @@ function clampNumber(value: unknown, min: number, max: number, fallback: number)
   const n = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, Math.floor(n)));
+}
+
+const MCP_SERVER_ID_RE = /^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/;
+
+function warnMcpInvalid(field: string): void {
+  log.warn('config', 'mcp-invalid', { field });
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizeMcp(input: unknown): McpConfig | undefined {
+  if (input === undefined) return undefined;
+  if (!isPlainRecord(input)) {
+    warnMcpInvalid('mcp');
+    return undefined;
+  }
+  let enabled = true;
+  if (input.enabled !== undefined) {
+    if (typeof input.enabled === 'boolean') enabled = input.enabled;
+    else warnMcpInvalid('mcp.enabled');
+  }
+  for (const key of Object.keys(input)) {
+    if (key !== 'enabled' && key !== 'servers') warnMcpInvalid('mcp.' + key);
+  }
+  const servers: Record<string, McpServerBinding> = {};
+  if (input.servers !== undefined) {
+    if (!isPlainRecord(input.servers)) warnMcpInvalid('mcp.servers');
+    else {
+      for (const [id, entry] of Object.entries(input.servers).sort(([a], [b]) => a.localeCompare(b))) {
+        const binding = normalizeMcpBinding(id, entry);
+        if (binding) servers[id] = binding;
+      }
+    }
+  }
+  if (enabled && Object.keys(servers).length === 0) return undefined;
+  return { enabled, servers };
+}
+
+function normalizeMcpBinding(id: string, input: unknown): McpServerBinding | undefined {
+  if (!MCP_SERVER_ID_RE.test(id)) {
+    warnMcpInvalid('mcp.servers');
+    return undefined;
+  }
+  if (!isPlainRecord(input)) {
+    warnMcpInvalid('mcp.servers.' + id);
+    return undefined;
+  }
+  for (const key of Object.keys(input)) {
+    if (key !== 'enabled' && key !== 'auth') warnMcpInvalid('mcp.servers.' + id + '.' + key);
+  }
+  let enabled = true;
+  if (input.enabled !== undefined) {
+    if (typeof input.enabled === 'boolean') enabled = input.enabled;
+    else {
+      warnMcpInvalid('mcp.servers.' + id + '.enabled');
+      return undefined;
+    }
+  }
+  let auth: SecretInput | undefined;
+  if (input.auth !== undefined) {
+    auth = normalizeMcpAuth(id, input.auth);
+    if (auth === undefined) {
+      warnMcpInvalid('mcp.servers.' + id + '.auth');
+      return undefined;
+    }
+  }
+  return { enabled, ...(auth !== undefined ? { auth } : {}) };
+}
+
+function normalizeMcpAuth(id: string, value: unknown): SecretInput | undefined {
+  if (typeof value === 'string') return value.length > 0 ? value : undefined;
+  if (!isPlainRecord(value)) return undefined;
+  for (const key of Object.keys(value)) {
+    if (!['source', 'provider', 'id'].includes(key)) warnMcpInvalid('mcp.servers.' + id + '.auth.' + key);
+  }
+  if (value.source !== 'env' && value.source !== 'file' && value.source !== 'exec') return undefined;
+  if (typeof value.id !== 'string' || value.id.length === 0) return undefined;
+  if (value.provider !== undefined && (typeof value.provider !== 'string' || value.provider.length === 0)) return undefined;
+  return {
+    source: value.source,
+    ...(value.provider !== undefined ? { provider: value.provider as string } : {}),
+    id: value.id,
+  };
 }
 
 function normalizeKeepAwake(input: unknown): KeepAwakeConfig {
