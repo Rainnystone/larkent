@@ -79,6 +79,11 @@ export function formatRootConfig(root: RootConfig): string {
   return `${JSON.stringify(serializeRootConfig(root), null, 2)}\n`;
 }
 
+/** On-disk MCP shape: empty `servers` is omitted instead of written as `{}`. */
+type StoredMcpConfig = Omit<McpConfig, 'servers'> & {
+  servers?: McpConfig['servers'];
+};
+
 type StoredProfileConfig = Pick<
   ProfileConfig,
   | 'schemaVersion'
@@ -99,8 +104,9 @@ type StoredProfileConfig = Pick<
   | 'larkCli'
   | 'automations'
   | 'keepAwake'
-  | 'mcp'
->;
+> & {
+  mcp?: StoredMcpConfig;
+};
 
 type StoredRootConfig = Omit<RootConfig, 'preferences' | 'profiles'> & {
   preferences: Record<string, never>;
@@ -147,7 +153,7 @@ function serializeProfileConfig(profile: ProfileConfig): StoredProfileConfig {
   };
 }
 
-function serializeMcp(mcp: McpConfig): McpConfig {
+function serializeMcp(mcp: McpConfig): StoredMcpConfig {
   const servers = Object.entries(mcp.servers).sort(([a], [b]) => a.localeCompare(b));
   return {
     enabled: mcp.enabled,
@@ -159,7 +165,7 @@ function serializeMcp(mcp: McpConfig): McpConfig {
           ])),
         }
       : {}),
-  } as McpConfig;
+  };
 }
 
 export async function withConfigFileLock<T>(configPath: string, fn: () => Promise<T>): Promise<T> {

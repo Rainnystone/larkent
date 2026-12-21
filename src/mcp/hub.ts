@@ -139,7 +139,7 @@ interface ServerRuntime {
   state: McpServerState;
   reason?: string;
   toolCount: number;
-  isStatic: boolean;
+  neverConnects: boolean;
   attemptSeq: number;
   client?: McpUpstreamClient;
   clientAttempt: number;
@@ -610,7 +610,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
   }
 
   async function runAttempt(server: ServerRuntime, attemptOptions: { fromSlowRetry?: boolean } = {}): Promise<void> {
-    if (closed || server.isStatic || server.attemptRunning) return;
+    if (closed || server.neverConnects || server.attemptRunning) return;
     server.attemptRunning = true;
     clearRetryTimer(server);
     try {
@@ -752,22 +752,22 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     const binding = mcpServers[declaration.id];
     let state: McpServerState;
     let reason: string | undefined;
-    let isStatic = false;
+    let neverConnects = false;
     if (!mcpEnabled) {
       state = 'disabled';
       reason = 'mcp-disabled';
-      isStatic = true;
+      neverConnects = true;
     } else if (binding === undefined) {
       state = 'disabled';
       reason = 'unbound';
-      isStatic = true;
+      neverConnects = true;
     } else if (binding.enabled === false) {
       state = 'disabled';
       reason = 'server-disabled';
-      isStatic = true;
+      neverConnects = true;
     } else if (declaration.auth && binding.auth === undefined) {
       state = 'credential-missing';
-      isStatic = true;
+      neverConnects = true;
     } else {
       state = 'connecting';
     }
@@ -778,7 +778,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
       state,
       ...(reason !== undefined ? { reason } : {}),
       toolCount: 0,
-      isStatic,
+      neverConnects,
       attemptSeq: 0,
       clientAttempt: 0,
       attemptRunning: false,
@@ -796,7 +796,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
   }
 
   for (const server of servers.values()) {
-    if (!server.isStatic) startAttempt(server);
+    if (!server.neverConnects) startAttempt(server);
   }
 
   function listExposedTools(): McpExposedTool[] {
