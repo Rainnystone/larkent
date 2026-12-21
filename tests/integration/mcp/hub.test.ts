@@ -731,6 +731,57 @@ describe('MCP hub', () => {
     expect(srv.toolsListCount()).toBe(2);
   });
 
+  it('treats notification stream loss as unhealthy, keeps POST calls working, and reconnects to refresh tools', async () => {
+    let getFailuresRemaining = 0;
+    const srv = await startServer({
+      tools: [{ name: 'first', handler: () => ({ content: [{ type: 'text', text: 'first-ok' }] }) }],
+      authorize: ({ httpMethod }) => {
+        if (httpMethod === 'GET' && getFailuresRemaining > 0) {
+          getFailuresRemaining -= 1;
+          return { ok: false, status: 503, body: 'stream-unavailable-sentinel' };
+        }
+        return { ok: true };
+      },
+    });
+    const root = await pluginRoot('alpha', { drive: { transport: 'streamable-http', url: srv.url } });
+    const catalog = await PluginCatalog.load([root]);
+    const sink = logSink();
+    const hub = createHub(catalog, { servers: { 'alpha:drive': { enabled: true } } }, {
+      logger: sink.logger,
+      backoff: { initialMs: 20, maxMs: 50 },
+      random: () => 0.5,
+    });
+    await waitFor(() => hub.status()[0]?.state === 'connected', 5000, 'connected');
+    await waitFor(() => srv.requests.some(request => request.httpMethod === 'GET' && request.status === 200), 3000, 'sse stream open');
+    const firstTool = exposedName(hub, 'first');
+    srv.setTools([
+      { name: 'first', handler: () => ({ content: [{ type: 'text', text: 'first-ok' }] }) },
+      { name: 'second', handler: () => ({ content: [{ type: 'text', text: 'second-ok' }] }) },
+    ]);
+    getFailuresRemaining = 2;
+    expect(srv.dropEventStreams()).toBeGreaterThanOrEqual(1);
+    // POST remains functional while the notification GET stream is down.
+    expect((await hub.callTool(firstTool, {})).content).toEqual([{ type: 'text', text: 'first-ok' }]);
+    await waitFor(
+      () => hub.status()[0]?.state === 'reconnecting' && hub.status()[0]?.reason === 'notification-stream',
+      5000,
+      'notification stream loss reported',
+    );
+    expect(hub.status()[0]).toMatchObject({ state: 'reconnecting', reason: 'notification-stream', toolCount: 0 });
+    await waitFor(
+      () => hub.status()[0]?.state === 'connected' && hub.status()[0]?.toolCount === 2,
+      5000,
+      'reconnected with refreshed tools',
+    );
+    expect(srv.requests.filter(request => request.httpMethod === 'GET' && request.status === 503)).toHaveLength(2);
+    expect(srv.initializeCount()).toBeGreaterThanOrEqual(2);
+    expect(srv.toolsListCount()).toBeGreaterThanOrEqual(2);
+    expect(hub.listExposedTools().some(tool => tool.name.endsWith('__second'))).toBe(true);
+    expect(sink.entries.filter(entry => entry.fields.server === 'alpha:drive'
+      && entry.fields.state === 'reconnecting' && entry.fields.reason === 'notification-stream')).toHaveLength(1);
+    expect(JSON.stringify(sink.entries)).not.toContain('stream-unavailable-sentinel');
+  });
+
   it('closes idempotently, aborts in-flight calls, clears tools and bounds hanging client closes', async () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });

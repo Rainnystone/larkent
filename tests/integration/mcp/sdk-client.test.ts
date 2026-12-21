@@ -60,3 +60,38 @@ it('cancels only the matching call when concurrent calls share a tool name and a
     await server.close();
   }
 });
+
+it('keeps the notification stream alive with bounded reconnect and reports exhaustion while POST remains usable', async () => {
+  let getFailuresRemaining = 0;
+  const server = await startTestMcpServer({
+    tools: [{ name: 'ping', handler: () => ({ content: [{ type: 'text', text: 'pong' }] }) }],
+    authorize: ({ httpMethod }) => {
+      if (httpMethod === 'GET' && getFailuresRemaining > 0) {
+        getFailuresRemaining -= 1;
+        return { ok: false, status: 503, body: 'stream-unavailable-sentinel' };
+      }
+      return { ok: true };
+    },
+  });
+  const client = createSdkClientFactory()({ serverId: 'alpha:drive', url: server.url, headers: {} });
+  const unhealthy: string[] = [];
+  client.onConnectionUnhealthy?.(reason => { unhealthy.push(reason); });
+  try {
+    await client.connect();
+    await client.listTools();
+    await waitFor(() => server.requests.some(request => request.httpMethod === 'GET' && request.status === 200), 3000, 'sse stream open');
+    getFailuresRemaining = 2;
+    expect(server.dropEventStreams()).toBeGreaterThanOrEqual(1);
+    // Calls still travel over POST while the notification GET stream is down.
+    const duringOutage = await client.callTool('ping', {});
+    expect(duringOutage).toEqual({ content: [{ type: 'text', text: 'pong' }], isError: false });
+    await waitFor(() => unhealthy.length > 0, 5000, 'notification stream exhaustion reported');
+    expect(unhealthy).toEqual(['notification-stream']);
+    expect(server.requests.filter(request => request.httpMethod === 'GET' && request.status === 503)).toHaveLength(2);
+    const afterReport = await client.callTool('ping', {});
+    expect(afterReport).toEqual({ content: [{ type: 'text', text: 'pong' }], isError: false });
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});

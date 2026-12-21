@@ -56,6 +56,7 @@ export interface TestMcpServer {
   setTools(tools: TestMcpTool[]): void;
   expireSessions(): Promise<void>;
   notifyToolsChanged(): Promise<void>;
+  dropEventStreams(): number;
   close(): Promise<void>;
 }
 
@@ -87,6 +88,7 @@ export async function startTestMcpServer(options: TestMcpServerOptions = {}): Pr
   const requests: TestMcpRequestRecord[] = [];
   const toolCalls: TestMcpServer['toolCalls'] = [];
   const sessions = new Map<string, Session>();
+  const eventStreams = new Set<ServerResponse>();
   let initializeCount = 0;
   let toolsListCount = 0;
   let port = 0;
@@ -212,6 +214,10 @@ export async function startTestMcpServer(options: TestMcpServerOptions = {}): Pr
     response.headers.forEach((value, key) => { res.setHeader(key, value); });
     if (!response.body) { res.end(); return; }
     res.flushHeaders();
+    if (httpMethod === 'GET') {
+      eventStreams.add(res);
+      res.on('close', () => eventStreams.delete(res));
+    }
     const reader = response.body.getReader();
     res.on('close', () => { void reader.cancel().catch(() => {}); });
     try {
@@ -255,6 +261,12 @@ export async function startTestMcpServer(options: TestMcpServerOptions = {}): Pr
           await session.server.notification({ method: 'notifications/tools/list_changed' });
         } catch { /* stream may not be open */ }
       }
+    },
+    dropEventStreams(): number {
+      const dropped = [...eventStreams];
+      eventStreams.clear();
+      for (const stream of dropped) stream.destroy();
+      return dropped.length;
     },
     async close(): Promise<void> {
       await expireSessions();

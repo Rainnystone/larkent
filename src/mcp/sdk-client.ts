@@ -1,7 +1,10 @@
 import {
   Client,
+  SdkError,
+  SdkErrorCode,
   StreamableHTTPClientTransport,
   type CallToolResult,
+  type FetchLike,
 } from '@modelcontextprotocol/client';
 
 export interface McpUpstreamTool {
@@ -27,6 +30,7 @@ export interface McpUpstreamClient {
   ): Promise<McpToolCallResult>;
   close(): Promise<void>;
   onToolsChanged?(handler: () => void): void;
+  onConnectionUnhealthy?(handler: (reason: string) => void): void;
 }
 
 export interface McpClientFactoryContext {
@@ -46,6 +50,32 @@ function normalizeCallToolResult(result: CallToolResult): McpToolCallResult {
   };
 }
 
+class NotificationStreamFetchError extends Error {
+  constructor(cause: unknown) {
+    super('notification-stream-fetch-failed', { cause });
+    this.name = 'NotificationStreamFetchError';
+  }
+}
+
+// The SDK owns the reconnect loop for the GET notification stream. Keep it
+// bounded and fast: when these attempts fail the hub takes over with its full
+// reconnect/backoff path (which also re-fetches the tool catalog).
+const NOTIFICATION_RECONNECT_OPTIONS = {
+  initialReconnectionDelay: 250,
+  maxReconnectionDelay: 2_000,
+  reconnectionDelayGrowFactor: 1.5,
+  maxRetries: 2,
+};
+
+function isNotificationStreamFailure(error: unknown, reconnecting: boolean): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.message.startsWith('Maximum reconnection attempts (')) return true;
+  if (reconnecting) return false;
+  if (error instanceof NotificationStreamFetchError) return true;
+  if (error instanceof SdkError && error.code === SdkErrorCode.ClientHttpFailedToOpenStream) return true;
+  return error.message.startsWith('Failed to open SSE stream:');
+}
+
 export function createSdkClientFactory(): McpClientFactory {
   return ({ url, headers }) => {
     const client = new Client(
@@ -53,24 +83,42 @@ export function createSdkClientFactory(): McpClientFactory {
       { capabilities: {}, logger: {}, listMaxPages: 64 },
     );
     let toolsChangedHandler: (() => void) | undefined;
-    client.onerror = () => {};
+    let connectionUnhealthyHandler: ((reason: string) => void) | undefined;
+    let connectionUnhealthyReported = false;
+    let notificationReconnecting = false;
+    let closed = false;
+    client.onerror = (error) => {
+      if (closed || connectionUnhealthyReported) return;
+      if (!isNotificationStreamFailure(error, notificationReconnecting)) return;
+      const handler = connectionUnhealthyHandler;
+      if (!handler) return;
+      connectionUnhealthyReported = true;
+      handler('notification-stream');
+    };
     client.setNotificationHandler('notifications/tools/list_changed', () => {
       toolsChangedHandler?.();
     });
 
     const hasHeaders = Object.keys(headers).length > 0;
+    const notificationAwareFetch: FetchLike = async (input, init) => {
+      try {
+        return await fetch(input, init);
+      } catch (error) {
+        if ((init?.method ?? 'GET').toUpperCase() === 'GET') throw new NotificationStreamFetchError(error);
+        throw error;
+      }
+    };
     const transport = new StreamableHTTPClientTransport(new URL(url), {
       ...(hasHeaders ? { requestInit: { headers } } : {}),
       redirectPolicy: 'same-origin',
-      // The hub owns reconnection/backoff; disable the transport's own retry loop.
-      reconnectionOptions: {
-        initialReconnectionDelay: 1000,
-        maxReconnectionDelay: 1000,
-        reconnectionDelayGrowFactor: 1.5,
-        maxRetries: 0,
+      fetch: notificationAwareFetch,
+      reconnectionOptions: NOTIFICATION_RECONNECT_OPTIONS,
+      reconnectionScheduler: (reconnect, delay) => {
+        notificationReconnecting = true;
+        const handle = setTimeout(reconnect, delay);
+        return () => clearTimeout(handle);
       },
     });
-    let closed = false;
     // On legacy protocol eras the SDK cancels a request by sending
     // notifications/cancelled instead of aborting its POST; match that exact
     // JSON-RPC request id to the transport-level request signal so the
@@ -145,6 +193,9 @@ export function createSdkClientFactory(): McpClientFactory {
       },
       onToolsChanged(handler) {
         toolsChangedHandler = handler;
+      },
+      onConnectionUnhealthy(handler) {
+        connectionUnhealthyHandler = handler;
       },
     };
   };

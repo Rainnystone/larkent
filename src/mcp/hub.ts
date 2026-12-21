@@ -568,6 +568,18 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     void refreshTools(server, client, attemptId);
   }
 
+  function handleConnectionUnhealthy(
+    server: ServerRuntime,
+    client: McpUpstreamClient,
+    attemptId: number,
+    reason: string,
+  ): void {
+    if (closed || server.state !== 'connected' || server.client !== client || server.clientAttempt !== attemptId) return;
+    dropConnectedClient(server);
+    resetRetryCounters(server);
+    enterTransientFailure(server, reason);
+  }
+
   async function refreshTools(server: ServerRuntime, client: McpUpstreamClient, attemptId: number): Promise<void> {
     server.refreshing = true;
     try {
@@ -653,6 +665,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
           createdClient = client;
           server.inFlightClient = client;
           client.onToolsChanged?.(() => handleToolsChanged(server, client, attemptId));
+          client.onConnectionUnhealthy?.(reason => handleConnectionUnhealthy(server, client, attemptId, reason));
           try {
             await client.connect({ signal: controller.signal });
             if (controller.signal.aborted) return { kind: 'aborted' };
