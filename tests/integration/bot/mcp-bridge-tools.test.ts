@@ -234,7 +234,10 @@ it('runs an IM MCP discover-then-call round trip and closes the hub with the pro
   const sseRequests = fixture.server.requests.filter(request => request.httpMethod === 'GET');
   expect(sseRequests.every(request => request.aborted)).toBe(false);
   await disconnect();
-  await vi.waitFor(() => expect(sseRequests.every(request => request.aborted)).toBe(true), { timeout: 10_000 });
+  // Closing the hub terminates the upstream session with DELETE; the server
+  // ends the notification stream normally instead of leaving it aborted.
+  await vi.waitFor(() => expect(fixture.server.requests.some(request => request.httpMethod === 'DELETE' && request.status === 200)).toBe(true), { timeout: 10_000 });
+  expect(sseRequests.every(request => request.aborted)).toBe(false);
 });
 
 it('allows an MCP call to run longer than the generic 10-second tool budget', { timeout: TEST_TIMEOUT_MS }, async () => {
