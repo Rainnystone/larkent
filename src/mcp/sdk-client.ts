@@ -46,31 +46,6 @@ function normalizeCallToolResult(result: CallToolResult): McpToolCallResult {
   };
 }
 
-// The SDK's callTool path offers no per-call transport signal, so match each outbound
-// tools/call frame to its pending call and inject the caller's signal as requestSignal.
-interface PendingCall {
-  name: string;
-  argsKey: string;
-  signal?: AbortSignal;
-  matched: boolean;
-}
-
-function extractToolCallMessage(message: unknown): { name?: string; argsKey: string } | undefined {
-  if (!message || typeof message !== 'object' || Array.isArray(message)) return undefined;
-  const record = message as { method?: unknown; id?: unknown; params?: unknown };
-  if (record.method !== 'tools/call' || record.id === undefined) return undefined;
-  if (!record.params || typeof record.params !== 'object') return { argsKey: '{}' };
-  const params = record.params as { name?: unknown; arguments?: unknown };
-  return {
-    ...(typeof params.name === 'string' ? { name: params.name } : {}),
-    argsKey: JSON.stringify(params.arguments ?? {}),
-  };
-}
-
-function combineSignals(first: AbortSignal | undefined, second: AbortSignal): AbortSignal {
-  return first ? AbortSignal.any([first, second]) : second;
-}
-
 export function createSdkClientFactory(): McpClientFactory {
   return ({ url, headers }) => {
     const client = new Client(
@@ -96,22 +71,45 @@ export function createSdkClientFactory(): McpClientFactory {
       },
     });
     let closed = false;
-    const pendingCalls: PendingCall[] = [];
+    // On legacy protocol eras the SDK cancels a request by sending
+    // notifications/cancelled instead of aborting its POST; match that exact
+    // JSON-RPC request id to the transport-level request signal so the
+    // upstream HTTP request is actually torn down. No name/argument heuristics.
+    const inFlightToolCalls = new Map<string | number, AbortController>();
     const originalSend = transport.send.bind(transport);
     transport.send = (message, sendOptions) => {
-      const toolCall = extractToolCallMessage(message);
-      if (!toolCall) return originalSend(message, sendOptions);
-      const entry = pendingCalls.find(candidate => (
-        !candidate.matched
-        && candidate.name === toolCall.name
-        && candidate.argsKey === toolCall.argsKey
-      )) ?? pendingCalls.find(candidate => !candidate.matched && candidate.name === toolCall.name);
-      if (!entry || !entry.signal) return originalSend(message, sendOptions);
-      entry.matched = true;
-      const requestSignal = sendOptions?.requestSignal
-        ? combineSignals(sendOptions.requestSignal, entry.signal)
-        : entry.signal;
-      return originalSend(message, { ...sendOptions, requestSignal });
+      const items = Array.isArray(message) ? message : [message];
+      let adjustedOptions = sendOptions;
+      const registered: Array<{ id: string | number; controller: AbortController }> = [];
+      for (const item of items) {
+        if (!item || typeof item !== 'object') continue;
+        const frame = item as { method?: unknown; id?: unknown; params?: unknown };
+        if (frame.method === 'notifications/cancelled') {
+          const requestId = (frame.params as { requestId?: unknown } | undefined)?.requestId;
+          if (typeof requestId === 'string' || typeof requestId === 'number') {
+            const controller = inFlightToolCalls.get(requestId);
+            if (controller) {
+              controller.abort();
+              inFlightToolCalls.delete(requestId);
+            }
+          }
+        } else if (frame.method === 'tools/call' && (typeof frame.id === 'string' || typeof frame.id === 'number')) {
+          const controller = new AbortController();
+          inFlightToolCalls.set(frame.id, controller);
+          registered.push({ id: frame.id, controller });
+          const requestSignal = adjustedOptions?.requestSignal
+            ? AbortSignal.any([adjustedOptions.requestSignal, controller.signal])
+            : controller.signal;
+          adjustedOptions = { ...adjustedOptions, requestSignal };
+        }
+      }
+      const result = originalSend(message, adjustedOptions);
+      if (registered.length === 0) return result;
+      return result.finally(() => {
+        for (const { id, controller } of registered) {
+          if (inFlightToolCalls.get(id) === controller) inFlightToolCalls.delete(id);
+        }
+      });
     };
 
     return {
@@ -134,19 +132,11 @@ export function createSdkClientFactory(): McpClientFactory {
         });
       },
       async callTool(name, args, options) {
-        const pending: PendingCall | undefined = options?.signal
-          ? { name, argsKey: JSON.stringify(args), signal: options.signal, matched: false }
-          : undefined;
-        if (pending) pendingCalls.push(pending);
-        try {
-          const result = await client.callTool({ name, arguments: args });
-          return normalizeCallToolResult(result);
-        } finally {
-          if (pending) {
-            const index = pendingCalls.indexOf(pending);
-            if (index >= 0) pendingCalls.splice(index, 1);
-          }
-        }
+        const result = await client.callTool(
+          { name, arguments: args },
+          options?.signal ? { signal: options.signal } : undefined,
+        );
+        return normalizeCallToolResult(result);
       },
       async close() {
         if (closed) return;
