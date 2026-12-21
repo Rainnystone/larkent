@@ -360,6 +360,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     server: ServerRuntime;
   }>();
   const knownTools = new Map<string, { serverId: string; upstreamName: string }>();
+  const assignedExposedNames = new Map<string, string>();
 
   let closed = false;
   let closePromise: Promise<void> | undefined;
@@ -388,7 +389,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
         });
       }
     }
-    const allocated = allocateExposedNames(requests);
+    const allocated = allocateExposedNames(requests, assignedExposedNames);
 
     for (const server of servers.values()) {
       if (server.state !== 'connected') continue;
@@ -400,6 +401,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     }
     exposedTools.clear();
     for (const entry of allocated) {
+      assignedExposedNames.set(entry.serverId + '\0' + entry.upstreamName, entry.exposedName);
       const record: McpExposedTool = {
         name: entry.exposedName,
         server: entry.serverId,
@@ -958,6 +960,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
       }
       exposedTools.clear();
       knownTools.clear();
+      assignedExposedNames.clear();
       await Promise.allSettled(clients.map(client => closeClientBounded(client)));
     })();
     return closePromise;

@@ -353,6 +353,66 @@ describe('MCP hub', () => {
     expect(hub2.listExposedTools().map(tool => [tool.name, tool.description]).sort()).toEqual(listed.map(tool => [tool.name, tool.description]).sort());
   });
 
+  it('keeps exposed names stable when a colliding tool is removed and never reassigns its name', async () => {
+    const srv = await startServer({
+      tools: [
+        { name: 'a.b', description: 'dot tool', handler: () => ({ content: [{ type: 'text', text: 'from-dot' }] }) },
+        { name: 'a_b', description: 'underscore tool', handler: () => ({ content: [{ type: 'text', text: 'from-underscore' }] }) },
+      ],
+    });
+    const root = await pluginRoot('alpha', { drive: { transport: 'streamable-http', url: srv.url } });
+    const catalog = await PluginCatalog.load([root]);
+    const hub = createHub(catalog, { servers: { 'alpha:drive': { enabled: true } } });
+    await waitFor(() => hub.status()[0]?.state === 'connected', 5000, 'connected');
+    const nameOf = (description: string) => hub.listExposedTools().find(tool => tool.description === description)?.name;
+    const dotName = nameOf('dot tool');
+    const underscoreName = nameOf('underscore tool');
+    expect(dotName).toBeDefined();
+    expect(underscoreName).toBeDefined();
+    expect(dotName).not.toBe(underscoreName);
+    await waitFor(() => srv.requests.some(request => request.httpMethod === 'GET' && request.status === 200), 3000, 'sse stream open');
+
+    srv.setTools([
+      { name: 'a_b', description: 'underscore tool', handler: () => ({ content: [{ type: 'text', text: 'from-underscore' }] }) },
+    ]);
+    await srv.notifyToolsChanged();
+    await waitFor(() => hub.listExposedTools().length === 1, 3000, 'tool removed');
+    expect(hub.listExposedTools().map(tool => [tool.name, tool.description])).toEqual([[underscoreName, 'underscore tool']]);
+    expect(hub.listExposedTools().find(tool => tool.name === dotName)).toBeUndefined();
+    await expect(hub.callTool(dotName!, {})).rejects.toMatchObject({ code: 'unknown-tool' });
+    expect((await hub.callTool(underscoreName!, {})).content).toEqual([{ type: 'text', text: 'from-underscore' }]);
+  });
+
+  it('keeps an existing tool name when a colliding tool is added and assigns a suffix to the newcomer', async () => {
+    const srv = await startServer({
+      tools: [
+        { name: 'a_b', description: 'underscore tool', handler: () => ({ content: [{ type: 'text', text: 'from-underscore' }] }) },
+      ],
+    });
+    const root = await pluginRoot('alpha', { drive: { transport: 'streamable-http', url: srv.url } });
+    const catalog = await PluginCatalog.load([root]);
+    const hub = createHub(catalog, { servers: { 'alpha:drive': { enabled: true } } });
+    await waitFor(() => hub.status()[0]?.state === 'connected', 5000, 'connected');
+    const underscoreName = hub.listExposedTools().find(tool => tool.description === 'underscore tool')?.name;
+    expect(underscoreName).toBeDefined();
+    await waitFor(() => srv.requests.some(request => request.httpMethod === 'GET' && request.status === 200), 3000, 'sse stream open');
+
+    srv.setTools([
+      { name: 'a_b', description: 'underscore tool', handler: () => ({ content: [{ type: 'text', text: 'from-underscore' }] }) },
+      { name: 'a.b', description: 'dot tool', handler: () => ({ content: [{ type: 'text', text: 'from-dot' }] }) },
+    ]);
+    await srv.notifyToolsChanged();
+    await waitFor(() => hub.listExposedTools().length === 2, 3000, 'tool added');
+    const listed = hub.listExposedTools();
+    const underscore = listed.find(tool => tool.description === 'underscore tool');
+    const dot = listed.find(tool => tool.description === 'dot tool');
+    expect(underscore?.name).toBe(underscoreName);
+    expect(dot?.name).toBeDefined();
+    expect(dot?.name).not.toBe(underscoreName);
+    expect((await hub.callTool(underscoreName!, {})).content).toEqual([{ type: 'text', text: 'from-underscore' }]);
+    expect((await hub.callTool(dot!.name, {})).content).toEqual([{ type: 'text', text: 'from-dot' }]);
+  });
+
   it('forwards tool arguments, returns content and structuredContent, and passes through tool-level isError', async () => {
     const srv = await startServer({
       tools: [
