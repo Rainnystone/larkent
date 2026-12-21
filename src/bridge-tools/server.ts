@@ -79,6 +79,7 @@ export async function openToolRun(context: ToolRunContext): Promise<ToolRun> {
   const credential = randomBytes(32).toString('base64url');
   let active = true;
   let closing: Promise<void> | undefined;
+  const activeRequests = new Set<AbortController>();
   const handleRequest = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     response.setHeader('content-type', 'application/json');
     const reply = (result: ToolResult) => { response.end(`${JSON.stringify(result)}\n`); };
@@ -100,9 +101,20 @@ export async function openToolRun(context: ToolRunContext): Promise<ToolRun> {
       let value: unknown;
       try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
       catch { reply(toolResult('validation-failed', 'invalid-json')); return; }
-      const result = await dispatch(value, context);
-      context.onResult?.(result);
-      reply(result);
+      const controller = new AbortController();
+      activeRequests.add(controller);
+      const abortOnClose = (): void => {
+        if (!response.writableEnded) controller.abort();
+      };
+      response.once('close', abortOnClose);
+      try {
+        const result = await dispatch(value, context, controller.signal);
+        context.onResult?.(result);
+        reply(result);
+      } finally {
+        response.off('close', abortOnClose);
+        activeRequests.delete(controller);
+      }
     } catch { reply(toolResult('execution-failed', 'tool-failed')); }
   };
 
@@ -131,6 +143,8 @@ export async function openToolRun(context: ToolRunContext): Promise<ToolRun> {
     env: { LARK_BRIDGE_TOOL_ENDPOINT: `http://127.0.0.1:${port}/tool`, LARK_BRIDGE_TOOL_TOKEN: credential, LARK_BRIDGE_TOOL_ISSUED_AT: String((context.now ?? Date.now)()), LARK_BRIDGE_TOOL_SCOPE: automationOperationScope(context.profile, context.chatId), LARK_BRIDGE_TOOL_CLIENT: client },
     close() {
       active = false;
+      for (const controller of [...activeRequests]) controller.abort();
+      activeRequests.clear();
       closing ??= new Promise<void>((resolve, reject) => {
         bound.closeAllConnections();
         bound.close(error => error ? reject(error) : resolve());
@@ -140,7 +154,7 @@ export async function openToolRun(context: ToolRunContext): Promise<ToolRun> {
   };
 }
 
-async function dispatch(value: unknown, context: ToolRunContext): Promise<ToolResult> {
+async function dispatch(value: unknown, context: ToolRunContext, signal?: AbortSignal): Promise<ToolResult> {
   const request = record(value);
   if (!request || request.version !== 1) return toolResult('validation-failed', 'unsupported-version');
   if (Object.keys(request).some(key => !['version', 'operation', 'params'].includes(key))) return toolResult('validation-failed', 'unknown-field');
@@ -188,7 +202,7 @@ async function dispatch(value: unknown, context: ToolRunContext): Promise<ToolRe
       if (!args) return toolResult('validation-failed', 'invalid-params');
       if (!context.mcp) return toolResult('unavailable', 'mcp-unavailable');
       try {
-        const result = await context.mcp.callTool(params.tool, args);
+        const result = await context.mcp.callTool(params.tool, args, signal);
         return toolResult('ok', 'result', {
           content: result.content,
           isError: result.isError,

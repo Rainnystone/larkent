@@ -6,10 +6,12 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { openToolRun, type ToolMcpAccessor, type ToolRunContext } from '../../src/bridge-tools/server';
 import { requestBridgeTool } from '../../src/bridge-tools/client';
-import { McpCallError } from '../../src/mcp/hub';
+import { McpCallError, createMcpHub } from '../../src/mcp/hub';
 import { AutomationsStore } from '../../src/automations/store';
 import { builtinPluginCatalog, PluginCatalog } from '../../src/plugins/catalog';
 import { buildToolProcess, runToolProcess } from '../helpers/bridge-tool-process';
+import { startTestMcpServer } from '../helpers/mcp-test-server';
+import { writeMcpPlugin } from '../helpers/mcp-plugin';
 import { createTmpProfile } from '../helpers/tmp-profile';
 
 const NOW = Date.parse('2026-10-19T00:00:00Z');
@@ -292,6 +294,66 @@ it('binds a new loopback port when the first listen hits EADDRINUSE', async () =
 });
 
 const MCP_PROCESS_TIMEOUT_MS = process.platform === 'win32' ? 90_000 : 20_000;
+
+it('aborts an in-flight MCP call when the run stops', { timeout: MCP_PROCESS_TIMEOUT_MS }, async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const server = await startTestMcpServer({
+    tools: [{ name: 'slow', handler: async () => { await gate; return { content: [{ type: 'text', text: 'late' }] }; } }],
+  });
+  cleanup.push(() => server.close());
+  const tmp = await createTmpProfile('tools-run-stop-');
+  cleanup.push(tmp.cleanup);
+  const pluginRoot = join(tmp.root, 'slow-mcp-plugin');
+  await writeMcpPlugin(pluginRoot, { echo: { transport: 'streamable-http', url: server.url } }, { name: 'slow-mcp' });
+  const hub = createMcpHub({
+    catalog: await PluginCatalog.load([pluginRoot]),
+    mcp: { enabled: true, servers: { 'slow-mcp:echo': { enabled: true } } },
+  });
+  cleanup.push(() => hub.close());
+  cleanup.push(async () => { release(); });
+  await vi.waitFor(() => expect(hub.status()[0]?.state).toBe('connected'), { timeout: 5000 });
+  const exposed = hub.listExposedTools()[0]!;
+  const h = await harness({ mcp: hub });
+  const pending = requestBridgeTool({
+    version: 1, operation: 'mcp.call', params: { tool: exposed.name, arguments: {} },
+  }, h.run.env);
+  await vi.waitFor(() => expect(server.toolCalls).toHaveLength(1), { timeout: 3000 });
+  const request = server.requests.find(entry => entry.rpcMethod === 'tools/call');
+  expect(request).toBeDefined();
+  await h.run.close();
+  expect(await pending).toMatchObject({ category: 'unavailable', code: 'run-connection-closed' });
+  await vi.waitFor(() => expect(request?.aborted).toBe(true), { timeout: 3000 });
+  expect(hub.status()[0]).toMatchObject({ state: 'connected', toolCount: 1 });
+});
+
+it('aborts an in-flight MCP call when the request connection closes', async () => {
+  const signals: Array<AbortSignal | undefined> = [];
+  const accessor: ToolMcpAccessor = {
+    listExposedTools: () => [],
+    callTool: (_name, _args = {}, signal) => {
+      signals.push(signal);
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new McpCallError('mcp-call-failed', 'aborted')), { once: true });
+      });
+    },
+  };
+  const h = await harness({ mcp: accessor });
+  const controller = new AbortController();
+  const pending = fetch(h.run.env.LARK_BRIDGE_TOOL_ENDPOINT!, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${h.run.env.LARK_BRIDGE_TOOL_TOKEN}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ version: 1, operation: 'mcp.call', params: { tool: 'slow', arguments: {} } }),
+    signal: controller.signal,
+  }).then(response => response.text(), error => error);
+  await vi.waitFor(() => expect(signals).toHaveLength(1), { timeout: 3000 });
+  expect(signals[0]).toBeInstanceOf(AbortSignal);
+  expect(signals[0]?.aborted).toBe(false);
+  controller.abort();
+  await vi.waitFor(() => expect(signals[0]?.aborted).toBe(true), { timeout: 3000 });
+  await pending;
+  expect(await h.call('automation.list')).toMatchObject({ category: 'ok', data: { tasks: [] } });
+});
 
 it('exposes MCP tools and calls over the run-bound channel with safe error mapping', { timeout: MCP_PROCESS_TIMEOUT_MS }, async () => {
   const exposedTool = {
