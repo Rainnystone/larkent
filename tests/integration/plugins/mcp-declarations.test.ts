@@ -231,6 +231,24 @@ it('isolates malformed skills while keeping valid MCP declarations', async () =>
   })]);
 });
 
+it('keeps valid MCP declarations when malformed skills leave stale larkent.skills metadata', async () => {
+  const root = await tempRoot();
+  await mkdir(join(root, '.codex-plugin'));
+  await writeFile(join(root, '.codex-plugin', 'plugin.json'), JSON.stringify({
+    name: 'bad-skills-meta', version: '1.0.0', description: 'Malformed skills fixture', skills: 42,
+    larkent: { skills: { sample: { aliases: ['sample-alias'] } } },
+    mcpServers: { drive: { transport: 'streamable-http', url: driveUrl } },
+  }));
+  const catalog = await PluginCatalog.load([root]);
+  expect(catalog.mcpDeclarations().map(d => d.id)).toEqual(['bad-skills-meta:drive']);
+  expect(catalog.diagnostics).toContainEqual({ code: 'invalid-skills', plugin: 'bad-skills-meta', detail: 'skills' });
+  expect(await catalog.resolveInspect('bad-skills-meta')).toMatchObject({ code: 'plugin', data: {
+    availability: 'partial',
+    skills: [],
+    mcpServers: [{ name: 'drive', transport: 'streamable-http', auth: 'none', diagnostics: [] }],
+  } });
+});
+
 it('still rejects skill path escapes even when MCP declarations are valid', async () => {
   const p = await mcpOnlyFixture('escape-with-mcp', {
     drive: { transport: 'streamable-http', url: driveUrl },

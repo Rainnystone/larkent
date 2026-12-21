@@ -119,7 +119,7 @@ export class PluginCatalog {
           }
           throw new Error('missing-skills');
         }
-        if (Object.keys(metadata.skills).some(name => !skills.some(skill => skill.name === name))) throw new Error('invalid-metadata');
+        if (skillsShapeValid && Object.keys(metadata.skills).some(name => !skills.some(skill => skill.name === name))) throw new Error('invalid-metadata');
         for (const name of new Set(skills.filter(s => skills.filter(other => other.name === s.name).length > 1).map(s => s.name))) {
           const diagnostic = { code: 'skill-conflict', plugin: manifest.name, skill: name };
           diagnostics.push(diagnostic);
