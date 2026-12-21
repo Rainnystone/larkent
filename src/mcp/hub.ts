@@ -889,84 +889,81 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     const abortPromise = new Promise<never>((_resolve, reject) => {
       rejectAbort = reject;
     });
-    const record: ActiveCall = {
+    const activeCall: ActiveCall = {
       controller: callController,
       abortReason: undefined,
       abort(reason: AbortReason) {
-        record.abortReason = reason;
+        activeCall.abortReason = reason;
         try { callController.abort(); } catch { /* ignore */ }
         rejectAbort(new CallInterruptedError());
       },
     };
-    server.activeCalls.add(record);
-    const onExternalAbort = (): void => record.abort('external');
+    server.activeCalls.add(activeCall);
+    const onExternalAbort = (): void => activeCall.abort('external');
     if (signal) signal.addEventListener('abort', onExternalAbort, { once: true });
     const timeoutHandle = timers.setTimeout(() => {
-      record.abort('timeout');
+      activeCall.abort('timeout');
     }, Math.max(0, callTimeoutMs));
 
-    let succeeded = false;
-    let rawResult: McpToolCallResult | undefined;
-    let caught: unknown;
+    let outcome: { ok: true; result: McpToolCallResult } | { ok: false; error: unknown };
     try {
       const result = await Promise.race([
         Promise.resolve().then(() => client.callTool(upstreamName, args, { signal: callController.signal })),
         abortPromise,
       ]);
-      rawResult = result;
-      succeeded = true;
+      outcome = { ok: true, result };
     } catch (error) {
-      caught = error;
+      outcome = { ok: false, error };
     } finally {
       timers.clearTimeout(timeoutHandle);
       if (signal) signal.removeEventListener('abort', onExternalAbort);
-      server.activeCalls.delete(record);
+      server.activeCalls.delete(activeCall);
     }
 
-    if (succeeded) {
+    if (outcome.ok) {
       const durationMs = timers.now() - startedAt;
       if (closed) {
         logCall(server.id, exposedName, durationMs, 'closed');
         throw new McpCallError('mcp-unavailable', 'closed', server.id);
       }
       logCall(server.id, exposedName, durationMs);
-      return rawResult as McpToolCallResult;
+      return outcome.result;
     }
 
     const durationMs = timers.now() - startedAt;
-    if (closed || record.abortReason === 'close') {
+    if (closed || activeCall.abortReason === 'close') {
       logCall(server.id, exposedName, durationMs, 'closed');
       throw new McpCallError('mcp-unavailable', 'closed', server.id);
     }
-    if (record.abortReason === 'external' || record.abortReason === 'disconnect' || signal?.aborted) {
+    if (activeCall.abortReason === 'external' || activeCall.abortReason === 'disconnect' || signal?.aborted) {
       logCall(server.id, exposedName, durationMs, 'aborted');
       throw new McpCallError('mcp-call-failed', 'aborted', server.id);
     }
-    if (record.abortReason === 'timeout') {
-      dropConnectedClient(server, record);
+    if (activeCall.abortReason === 'timeout') {
+      dropConnectedClient(server, activeCall);
       resetRetryCounters(server);
       enterTransientFailure(server, 'timeout');
       logCall(server.id, exposedName, durationMs, 'timeout');
       throw new McpCallError('mcp-call-failed', 'timeout', server.id);
     }
 
-    const status = httpStatusOf(caught);
+    const status = httpStatusOf(outcome.error);
     if (status === 404) {
-      reconnectAfterSessionExpiry(server, record);
+      reconnectAfterSessionExpiry(server, activeCall);
       logCall(server.id, exposedName, durationMs, 'session-expired');
       throw new McpCallError('mcp-call-failed', 'session-expired', server.id);
     }
 
-    const classification = classifyFailure(caught, { timedOut: false });
+    const classification = classifyFailure(outcome.error, { timedOut: false });
     if (classification.category === 'auth') {
       const authStatus = classification.status ?? 401;
       const reason = 'http-' + authStatus;
-      reconnectAfterAuth(server, reason, record);
+      reconnectAfterAuth(server, reason, activeCall);
       logCall(server.id, exposedName, durationMs, reason);
       throw new McpCallError('mcp-call-failed', reason, server.id);
     }
     if (classification.category === 'transient') {
-      dropConnectedClient(server, record);
+      dropConnectedClient(server, activeCall);
       resetRetryCounters(server);
       enterTransientFailure(server, classification.reason);
       logCall(server.id, exposedName, durationMs, classification.reason);
@@ -1021,6 +1018,8 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     listExposedTools,
     callTool,
     openRunEndpoint() {
+      // Native exposure (run-scoped stdio proxy and credential) lands with
+      // the adapter tickets; the baseline hub keeps the interface stable.
       return undefined;
     },
     close,

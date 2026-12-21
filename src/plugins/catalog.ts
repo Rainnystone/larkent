@@ -298,6 +298,7 @@ const MCP_SERVER_NAME_RE = /^[a-z][a-z0-9-]*$/;
 const MCP_URL_MAX_LENGTH = 2048;
 const MCP_AUTH_HEADER_NAME_MAX_LENGTH = 128;
 const MCP_AUTH_PREFIX_MAX_LENGTH = 128;
+const MCP_TRANSPORT_DIAGNOSTIC_MAX_LENGTH = 64;
 const HTTP_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const RESERVED_MCP_HEADER_NAMES = new Set([
   'host', 'content-length', 'content-type', 'accept', 'connection', 'transfer-encoding',
@@ -402,8 +403,8 @@ function parseMcpServers(plugin: string, value: unknown): ParsedMcpServers {
     }
     let transport: string | null = null;
     if (typeof rawEntry.transport === 'string') {
-      transport = rawEntry.transport;
-      if (rawEntry.transport !== 'streamable-http') report('unsupported-mcp-transport', `${name}:${rawEntry.transport}`);
+      transport = rawEntry.transport.slice(0, MCP_TRANSPORT_DIAGNOSTIC_MAX_LENGTH);
+      if (rawEntry.transport !== 'streamable-http') report('unsupported-mcp-transport', `${name}:${transport}`);
     } else report('invalid-mcp-server', `${name}:transport`);
     if (!validMcpUrl(rawEntry.url)) report('invalid-mcp-server', `${name}:url`);
     const auth = parseMcpAuth(rawEntry.auth, label => report('invalid-mcp-server', `${name}:${label}`));

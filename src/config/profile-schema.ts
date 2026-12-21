@@ -313,6 +313,7 @@ export interface CreateDefaultProfileConfigInput {
   secrets?: SecretsConfig;
   larkCli?: LarkCliConfig;
   keepAwake?: KeepAwakeConfig;
+  mcp?: McpConfig;
   options?: unknown;
   reliability?: ReliabilityConfig;
 }

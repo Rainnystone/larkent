@@ -96,6 +96,29 @@ it('keeps the notification stream alive with bounded reconnect and reports exhau
   }
 });
 
+it('treats a 405 GET response as no notification stream without reconnect attempts', async () => {
+  const server = await startTestMcpServer({
+    tools: [{ name: 'ping', handler: () => ({ content: [{ type: 'text', text: 'pong' }] }) }],
+    authorize: ({ httpMethod }) => httpMethod === 'GET' ? { ok: false, status: 405 } : { ok: true },
+  });
+  const client = createSdkClientFactory()({ serverId: 'alpha:drive', url: server.url, headers: {} });
+  const unhealthy: string[] = [];
+  client.onConnectionUnhealthy?.(reason => { unhealthy.push(reason); });
+  try {
+    await client.connect();
+    await client.listTools();
+    await waitFor(() => server.requests.some(request => request.httpMethod === 'GET' && request.status === 405), 3000, 'GET rejected with 405');
+    const result = await client.callTool('ping', {});
+    expect(result).toEqual({ content: [{ type: 'text', text: 'pong' }], isError: false });
+    await delay(400);
+    expect(unhealthy).toEqual([]);
+    expect(server.requests.filter(request => request.httpMethod === 'GET')).toHaveLength(1);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 it('terminates the upstream session with DELETE when closed and stays idempotent', async () => {
   const server = await startTestMcpServer({ tools: [{ name: 'ping' }] });
   const client = createSdkClientFactory()({ serverId: 'alpha:drive', url: server.url, headers: {} });

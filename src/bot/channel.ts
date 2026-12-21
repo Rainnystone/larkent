@@ -1070,7 +1070,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       mcpHub = hub;
       if (active) mcpToolAccessor = hub;
     } catch {
-      log.warn('mcp', 'hub-init-failed', {});
+      log.warn('mcp', 'hub-init-failed', { reason: 'create-failed' });
     }
     await channel.connect();
     await started.tick();
@@ -1108,7 +1108,9 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   } catch (error) {
     ownerRefresh?.stop();
     knownChatsRefresh?.stop();
-    await mcpHub?.close().catch(() => {});
+    await mcpHub?.close().catch(() => {
+      log.warn('mcp', 'hub-close-failed', { reason: 'startup-failure' });
+    });
     throw error;
   }
 

@@ -44,7 +44,7 @@ export type McpClientFactory = (context: McpClientFactoryContext) => McpUpstream
 function normalizeCallToolResult(result: CallToolResult): McpToolCallResult {
   const content = Array.isArray(result.content) ? result.content : [];
   return {
-    content: content as unknown[],
+    content,
     isError: result.isError === true,
     ...(result.structuredContent !== undefined ? { structuredContent: result.structuredContent } : {}),
   };
@@ -71,6 +71,8 @@ const NOTIFICATION_RECONNECT_OPTIONS = {
 // rejects DELETE must never delay local shutdown.
 const TERMINATE_SESSION_TIMEOUT_MS = 1_000;
 
+// The pinned @modelcontextprotocol/client 2.6.0 reports notification-stream
+// failures through these messages instead of a dedicated error code.
 function isNotificationStreamFailure(error: unknown, reconnecting: boolean): boolean {
   if (!(error instanceof Error)) return false;
   if (error.message.startsWith('Maximum reconnection attempts (')) return true;
@@ -105,10 +107,15 @@ export function createSdkClientFactory(): McpClientFactory {
 
     const hasHeaders = Object.keys(headers).length > 0;
     const notificationAwareFetch: FetchLike = async (input, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
       try {
-        return await fetch(input, init);
+        const response = await fetch(input, init);
+        // A 2xx GET means the notification stream is open again; arm early
+        // failure reporting for the next drop.
+        if (method === 'GET' && response.ok) notificationReconnecting = false;
+        return response;
       } catch (error) {
-        if ((init?.method ?? 'GET').toUpperCase() === 'GET') throw new NotificationStreamFetchError(error);
+        if (method === 'GET') throw new NotificationStreamFetchError(error);
         throw error;
       }
     };
@@ -127,6 +134,7 @@ export function createSdkClientFactory(): McpClientFactory {
     // notifications/cancelled instead of aborting its POST; match that exact
     // JSON-RPC request id to the transport-level request signal so the
     // upstream HTTP request is actually torn down. No name/argument heuristics.
+    // Relies on transport.send's requestSignal surface in the pinned SDK 2.6.0.
     const inFlightToolCalls = new Map<string | number, AbortController>();
     const originalSend = transport.send.bind(transport);
     transport.send = (message, sendOptions) => {

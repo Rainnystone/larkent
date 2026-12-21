@@ -94,11 +94,13 @@ it('accepts loopback http and rejects unsafe or malformed urls per server withou
   expect(text).not.toContain('http://example.com');
 });
 
-it('skips unsupported transports and reports server name plus transport while keeping skills', async () => {
+it('skips unsupported transports and reports server name plus bounded transport while keeping skills', async () => {
+  const longTransport = 'x'.repeat(200);
   const p = await skillFixture('transports', {
     mcpServers: {
       local: { transport: 'stdio', url: driveUrl },
       sse: { transport: 'sse', url: driveUrl },
+      long: { transport: longTransport, url: driveUrl },
       good: { transport: 'streamable-http', url: driveUrl },
       missing: { url: driveUrl },
     },
@@ -108,8 +110,10 @@ it('skips unsupported transports and reports server name plus transport while ke
   expect(catalog.diagnostics).toEqual(expect.arrayContaining([
     expect.objectContaining({ code: 'unsupported-mcp-transport', plugin: 'transports', detail: 'local:stdio' }),
     expect.objectContaining({ code: 'unsupported-mcp-transport', plugin: 'transports', detail: 'sse:sse' }),
+    expect.objectContaining({ code: 'unsupported-mcp-transport', plugin: 'transports', detail: 'long:' + longTransport.slice(0, 64) }),
     expect.objectContaining({ code: 'invalid-mcp-server', plugin: 'transports', detail: 'missing:transport' }),
   ]));
+  expect(JSON.stringify(catalog.diagnostics)).not.toContain(longTransport);
   const inspect = await catalog.resolveInspect('transports');
   expect(inspect).toMatchObject({ code: 'plugin', data: {
     availability: 'partial',
