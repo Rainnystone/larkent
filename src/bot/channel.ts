@@ -124,7 +124,8 @@ import {
 } from '../automations/scheduler';
 import type { AutomationItem, AutomationsStore } from '../automations/store';
 import { deploymentPluginCatalog, type PluginCatalog } from '../plugins/catalog';
-import type { ToolRunContext } from '../bridge-tools/server';
+import { createMcpHub, isMcpHubActive, type McpHub } from '../mcp/hub';
+import type { ToolMcpAccessor, ToolRunContext } from '../bridge-tools/server';
 import { ChatModeCache, type ChatMode } from './chat-mode-cache';
 import { isAutomationRunScope, isAutomationScope, parseAutomationRunScope } from './scope';
 import { handleCommentMention } from './comments';
@@ -376,6 +377,24 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
         })
       : undefined;
   const pluginCatalog = await deploymentPluginCatalog(deps.appPaths?.rootDir ?? dirname(controls.configPath));
+  let mcpHub: McpHub | undefined;
+  let mcpToolAccessor: ToolMcpAccessor | undefined;
+  try {
+    const active = isMcpHubActive(pluginCatalog, controls.profileConfig.mcp);
+    const profileSecrets = controls.profileConfig.secrets ?? cfg.secrets;
+    mcpHub = createMcpHub({
+      catalog: pluginCatalog,
+      ...(controls.profileConfig.mcp ? { mcp: controls.profileConfig.mcp } : {}),
+      ...(profileSecrets ? { secrets: profileSecrets } : {}),
+      ...(deps.appPaths ? { secretPaths: { secretsFile: deps.appPaths.secretsFile, keystoreSaltFile: deps.appPaths.keystoreSaltFile } } : {}),
+    });
+    if (active) mcpToolAccessor = mcpHub;
+  } catch {
+    if (mcpHub) void mcpHub.close().catch(() => {});
+    log.warn('mcp', 'hub-init-failed', {});
+    mcpHub = undefined;
+    mcpToolAccessor = undefined;
+  }
   const outboundTimeoutMs = deps.outboundTimeoutMs ?? OUTBOUND_REQUEST_TIMEOUT_MS;
   let channelForCards: LarkChannel | undefined;
   const continuations = createContinuations({
@@ -627,6 +646,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           outboundTimeoutMs,
           automations: deps.automations,
           pluginCatalog,
+          ...(mcpToolAccessor ? { mcp: mcpToolAccessor } : {}),
           autoAuth,
           automationsScheduler: automationsCtl.scheduler,
           ...(deps.now ? { now: deps.now } : {}),
@@ -851,6 +871,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           ...automationOutbox,
           executor,
           pluginCatalog,
+          ...(mcpToolAccessor ? { mcp: mcpToolAccessor } : {}),
           sessions,
           ...(sessionCatalog ? { sessionCatalog } : {}),
           workspaces,
@@ -1123,6 +1144,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       const first = await Promise.allSettled([
         channel.disconnect(),
         activeRuns.stopAll(opts?.stopReason ?? { type: 'shutdown-signal' }),
+        ...(mcpHub ? [mcpHub.close()] : []),
         ...consumers,
       ]);
       // Run cleanup and bot event consumption are distinct completion points.
@@ -1131,7 +1153,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
         sessions.flush(), sessionCatalog?.flush(), callbackNonceStore?.flush(), workspaces.flush(),
         ledger?.flush(), journal?.flush(), deps.automations?.flush(),
       ]);
-      const steps = ['channel', 'stopAll', ...consumers.map(() => 'run-consumer'),
+      const steps = ['channel', 'stopAll', ...(mcpHub ? ['mcp-hub'] : []), ...consumers.map(() => 'run-consumer'),
         'sessions', 'catalog', 'callback-nonces', 'workspaces', 'ledger', 'journal', 'automations'];
       const failures: unknown[] = [];
       for (const [index, result] of [...first, ...saved].entries()) {
@@ -1463,6 +1485,7 @@ function markClosingArrival(
 interface RunBatchDeps {
   outbox: Outbox;
   pluginCatalog: PluginCatalog;
+  mcp?: ToolMcpAccessor;
   channel: LarkChannel;
   executor: RunExecutor;
   sessions: SessionStore;
@@ -1500,6 +1523,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   const {
     outbox,
     channel,
+    mcp,
     executor,
     sessions,
     sessionCatalog,
@@ -1654,6 +1678,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   const senderUnavailable = automationUnavailableForSender(lastMsg);
   const toolContext: ToolRunContext = {
     catalog, profile: controls.profile, chatId, actorId: lastMsg.senderId,
+    ...(mcp ? { mcp } : {}),
     runType: 'im', store: automations,
     timezone: controls.profileConfig.automations.timezone, agentTasks: controls.profileConfig.automations.agentTasks,
     cardReply: { replyTo: lastMsg.messageId, ...(mode === 'topic' && threadId ? { replyInThread: true, threadId } : {}) },

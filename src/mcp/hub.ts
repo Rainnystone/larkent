@@ -308,6 +308,18 @@ function classifyFailure(error: unknown, context: { timedOut: boolean }): Failur
   return { category: 'protocol', reason: 'unexpected' };
 }
 
+export function isMcpHubActive(
+  catalog: Pick<PluginCatalog, 'mcpDeclarations'>,
+  mcp?: McpConfig,
+): boolean {
+  if (mcp?.enabled === false) return false;
+  const servers = mcp?.servers ?? {};
+  return catalog.mcpDeclarations().some(declaration => {
+    const binding = servers[declaration.id];
+    return binding !== undefined && binding.enabled !== false;
+  });
+}
+
 export function createMcpHub(options: CreateMcpHubOptions): McpHub {
   const timers = options.timers ?? defaultTimers;
   const random = options.random ?? Math.random;
@@ -347,16 +359,10 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
   let closed = false;
   let closePromise: Promise<void> | undefined;
 
-  let active = false;
-  if (mcpEnabled) {
-    for (const declaration of declarations) {
-      const binding = mcpServers[declaration.id];
-      if (binding !== undefined && binding.enabled !== false) {
-        active = true;
-        break;
-      }
-    }
-  }
+  const active = mcpEnabled && declarations.some(declaration => {
+    const binding = mcpServers[declaration.id];
+    return binding !== undefined && binding.enabled !== false;
+  });
 
   function rebuildExposed(): void {
     const requests: Array<{

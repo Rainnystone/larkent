@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { createServer, Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
-import { openToolRun, type ToolRunContext } from '../../src/bridge-tools/server';
+import { openToolRun, type ToolMcpAccessor, type ToolRunContext } from '../../src/bridge-tools/server';
+import { requestBridgeTool } from '../../src/bridge-tools/client';
+import { McpCallError } from '../../src/mcp/hub';
 import { AutomationsStore } from '../../src/automations/store';
 import { builtinPluginCatalog, PluginCatalog } from '../../src/plugins/catalog';
 import { buildToolProcess, runToolProcess } from '../helpers/bridge-tool-process';
@@ -287,4 +289,76 @@ it('binds a new loopback port when the first listen hits EADDRINUSE', async () =
   } finally {
     spy.mockRestore();
   }
+});
+
+const MCP_PROCESS_TIMEOUT_MS = process.platform === 'win32' ? 90_000 : 20_000;
+
+it('exposes MCP tools and calls over the run-bound channel with safe error mapping', { timeout: MCP_PROCESS_TIMEOUT_MS }, async () => {
+  const exposedTool = {
+    name: 'fixture_mcp__echo__echo',
+    server: 'fixture-mcp:echo',
+    description: 'Echo synthetic input',
+    inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+    annotations: { readOnlyHint: true },
+  };
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const accessor: ToolMcpAccessor = {
+    listExposedTools: () => [exposedTool],
+    callTool: async (name, args = {}) => {
+      calls.push({ name, args });
+      switch (name) {
+        case 'tool-error': return { content: [{ type: 'text', text: 'tool level failure' }], isError: true };
+        case 'throws-server': throw new McpCallError('mcp-server-unavailable');
+        case 'throws-unknown': throw new McpCallError('unknown-tool');
+        case 'throws-params': throw new McpCallError('invalid-params');
+        case 'throws-call': throw new McpCallError('mcp-call-failed', 'http-401');
+        case 'throws-raw': throw new Error('synthetic-secret upstream-body /secret/');
+        default: return {
+          content: [{ type: 'text', text: 'echo:' + String(args.text) }],
+          isError: false,
+          structuredContent: { echoed: args.text },
+        };
+      }
+    },
+  };
+  const h = await harness({ mcp: accessor });
+  expect(await h.call('mcp.list')).toEqual({
+    version: 1, category: 'ok', code: 'tools',
+    data: { tools: [exposedTool] },
+  });
+  expect(await h.call('mcp.list', { profile: 'forged' })).toMatchObject({ category: 'validation-failed', code: 'unknown-field' });
+  expect(await h.call('mcp.call', { tool: exposedTool.name, arguments: { text: 'hello' } })).toEqual({
+    version: 1, category: 'ok', code: 'result',
+    data: { content: [{ type: 'text', text: 'echo:hello' }], isError: false, structuredContent: { echoed: 'hello' } },
+  });
+  expect(calls.at(-1)).toEqual({ name: exposedTool.name, args: { text: 'hello' } });
+  const direct = (operation: string, params: Record<string, unknown> = {}) =>
+    requestBridgeTool({ version: 1, operation, params }, h.run.env);
+  expect(await direct('mcp.call', { tool: 'tool-error', arguments: {} })).toEqual({
+    version: 1, category: 'ok', code: 'result',
+    data: { content: [{ type: 'text', text: 'tool level failure' }], isError: true },
+  });
+  expect(await direct('mcp.call', { tool: exposedTool.name })).toMatchObject({ category: 'ok', code: 'result' });
+  expect(await direct('mcp.call', { tool: '' })).toMatchObject({ category: 'validation-failed', code: 'invalid-params' });
+  expect(await direct('mcp.call', { tool: exposedTool.name, arguments: [] })).toMatchObject({ category: 'validation-failed', code: 'invalid-params' });
+  expect(await direct('mcp.call', { tool: exposedTool.name, extra: true })).toMatchObject({ category: 'validation-failed', code: 'unknown-field' });
+  expect(await direct('mcp.call', { tool: 'throws-server' })).toEqual({ version: 1, category: 'unavailable', code: 'mcp-server-unavailable' });
+  expect(await direct('mcp.call', { tool: 'throws-unknown' })).toEqual({ version: 1, category: 'validation-failed', code: 'unknown-tool' });
+  expect(await direct('mcp.call', { tool: 'throws-params' })).toEqual({ version: 1, category: 'validation-failed', code: 'invalid-params' });
+  const failed = await direct('mcp.call', { tool: 'throws-call' });
+  expect(failed).toEqual({ version: 1, category: 'execution-failed', code: 'mcp-call-failed' });
+  const raw = await direct('mcp.call', { tool: 'throws-raw' });
+  expect(raw).toEqual({ version: 1, category: 'execution-failed', code: 'mcp-call-failed' });
+  expect(JSON.stringify(raw)).not.toContain('synthetic-secret');
+  expect(JSON.stringify(failed)).not.toContain('http-401');
+  expect(await requestBridgeTool({ version: 1, operation: 'mcp.call', params: { tool: exposedTool.name, arguments: {} } }, { ...h.run.env, LARK_BRIDGE_TOOL_TOKEN: 'forged' }))
+    .toMatchObject({ category: 'unauthorized', code: 'invalid-run-credential' });
+  await h.run.close();
+  expect(await direct('mcp.list')).toMatchObject({ category: 'unavailable', code: 'run-connection-closed' });
+});
+
+it('reports MCP operations unavailable when the run has no accessor', { timeout: MCP_PROCESS_TIMEOUT_MS }, async () => {
+  const h = await harness();
+  expect(await h.call('mcp.list')).toEqual({ version: 1, category: 'unavailable', code: 'mcp-unavailable' });
+  expect(await h.call('mcp.call', { tool: 'any', arguments: {} })).toEqual({ version: 1, category: 'unavailable', code: 'mcp-unavailable' });
 });
