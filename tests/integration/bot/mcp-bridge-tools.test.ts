@@ -49,6 +49,14 @@ async function createFixture(options: { mcp?: McpConfig } = {}) {
         isError: false,
         structuredContent: { echoed: args.text },
       }),
+    }, {
+      name: 'slow',
+      description: 'Slow synthetic tool',
+      inputSchema: { type: 'object', properties: { delayMs: { type: 'number' } }, required: ['delayMs'] },
+      handler: async (args) => {
+        await new Promise(resolve => setTimeout(resolve, Number(args.delayMs)));
+        return { content: [{ type: 'text', text: 'mcp-slow:' + String(args.delayMs) }], isError: false };
+      },
     }],
   });
   cleanup.push(() => server.close());
@@ -226,6 +234,34 @@ it('runs an IM MCP discover-then-call round trip and closes the hub with the pro
   expect(sseRequests.every(request => request.aborted)).toBe(false);
   await disconnect();
   await vi.waitFor(() => expect(sseRequests.every(request => request.aborted)).toBe(true), { timeout: 10_000 });
+});
+
+it('allows an MCP call to run longer than the generic 10-second tool budget', { timeout: TEST_TIMEOUT_MS }, async () => {
+  const fixture = await createFixture({ mcp: { enabled: true, servers: { 'fixture-mcp:echo': { enabled: true } } } });
+  let error: unknown;
+  let result: any;
+  let elapsedMs = 0;
+  const agent = mcpAgent(async (opts) => {
+    const env = toolEnvOf(opts);
+    expect(env.LARK_BRIDGE_TOOL_TIMEOUT_MS).toBeUndefined();
+    const listed = await callTool(env, 'mcp.list');
+    const tool = listed.data.tools.find((entry: { description?: string }) => entry.description === 'Slow synthetic tool');
+    expect(tool).toBeDefined();
+    const started = Date.now();
+    result = await callTool(env, 'mcp.call', { tool: tool.name, arguments: { delayMs: 11_000 } });
+    elapsedMs = Date.now() - started;
+  }, (err) => { error = err; });
+  const { disconnect } = await fixture.start(agent);
+  await sendIm(fixture.channel, 'Run the slow MCP tool');
+  await vi.waitFor(() => expect(fixture.channel.sent.some(row => JSON.stringify(row.content).includes('mcp turn complete')) || error).toBeTruthy(), { timeout: EFFECT_TIMEOUT_MS + 15_000 });
+  if (error) throw error;
+  expect(elapsedMs).toBeGreaterThanOrEqual(10_500);
+  expect(result).toMatchObject({
+    version: 1, category: 'ok', code: 'result',
+    data: { isError: false, content: [{ type: 'text', text: 'mcp-slow:11000' }] },
+  });
+  expect(fixture.server.toolCalls).toContainEqual(expect.objectContaining({ name: 'slow', arguments: { delayMs: 11_000 } }));
+  await disconnect();
 });
 
 it('carries the MCP accessor into scheduled automation agent fires', { timeout: TEST_TIMEOUT_MS }, async () => {

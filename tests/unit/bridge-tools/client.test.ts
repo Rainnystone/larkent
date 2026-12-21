@@ -40,6 +40,19 @@ it.each([
   } finally { vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
+it.each([undefined, '', '1', '1000', '120000', 'not-a-number'])('uses the fixed MCP call deadline for override %s', async value => {
+  const signal = new AbortController().signal;
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(signal);
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({ version: 1, category: 'ok', code: 'ok' }) });
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    const env = { ...activeEnv, ...(value === undefined ? {} : { LARK_BRIDGE_TOOL_TIMEOUT_MS: value }) };
+    expect(await requestBridgeTool({ version: 1, operation: 'mcp.call', params: { tool: 'fixture__echo' } }, env)).toMatchObject({ category: 'ok' });
+    expect(timeout).toHaveBeenCalledTimes(1);
+    expect(timeout).toHaveBeenCalledWith(65_000);
+  } finally { vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
 it.each(['plugins.list', 'automation.create'])('preserves timeout result semantics for %s at the default budget', async operation => {
   vi.useFakeTimers();
   const controller = new AbortController();
