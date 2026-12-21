@@ -173,8 +173,75 @@ it('loads a skill-less plugin that only declares MCP servers and changes the con
   expect((await changed.resolveInspect('pure-mcp') as any).data.reference).not.toBe(oldReference);
 });
 
-it('still rejects manifests with neither skills nor mcpServers and rejects wrong mcpServers container shapes', async () => {
-  for (const mcpServers of [null, [], 'https://example.com/mcp', 42]) {
+it('isolates malformed mcpServers container shapes while keeping skills available and diagnosed', async () => {
+  const shapes: unknown[] = [null, [], 'https://example.com/mcp', 42, './.mcp.json'];
+  for (const [index, mcpServers] of shapes.entries()) {
+    const name = `bad-container-${index}`;
+    const p = await skillFixture(name, { mcpServers });
+    const catalog = await PluginCatalog.load([p.root]);
+    expect(catalog.mcpDeclarations()).toEqual([]);
+    expect(catalog.diagnostics).toContainEqual({ code: 'invalid-mcp-servers', plugin: name, detail: 'mcpServers' });
+    const inspect = await catalog.resolveInspect(name);
+    expect(inspect).toMatchObject({ code: 'plugin', data: {
+      availability: 'partial',
+      skills: [{ name: 'sample', available: true }],
+    } });
+    expect(await catalog.resolveRead(`${name}:sample`)).toMatchObject({ code: 'content', data: { content: 'Synthetic skill' } });
+    expect(await catalog.list()).toEqual([expect.objectContaining({
+      id: name,
+      availability: 'partial',
+      diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'invalid-mcp-servers', plugin: name })]),
+    })]);
+  }
+});
+
+it('never reads or executes an external native config file referenced as mcpServers', async () => {
+  const p = await skillFixture('external-config', { mcpServers: './.mcp.json' });
+  await writeFile(join(p.root, '.mcp.json'), JSON.stringify({
+    mcpServers: { drive: { transport: 'streamable-http', url: driveUrl } },
+    sentinel: 'native-config-sentinel',
+  }));
+  const catalog = await PluginCatalog.load([p.root]);
+  expect(catalog.mcpDeclarations()).toEqual([]);
+  const inspect = await catalog.resolveInspect('external-config');
+  expect(inspect).toMatchObject({ code: 'plugin', data: { availability: 'partial', skills: [{ name: 'sample', available: true }] } });
+  const all = JSON.stringify({ inspect, list: await catalog.list(), diagnostics: catalog.diagnostics });
+  expect(all).not.toContain('native-config-sentinel');
+  expect(all).not.toContain(driveUrl);
+});
+
+it('isolates malformed skills while keeping valid MCP declarations', async () => {
+  const root = await tempRoot();
+  await mkdir(join(root, '.codex-plugin'));
+  await writeFile(join(root, '.codex-plugin', 'plugin.json'), JSON.stringify({
+    name: 'bad-skills', version: '1.0.0', description: 'Malformed skills fixture', skills: 42,
+    mcpServers: { drive: { transport: 'streamable-http', url: driveUrl } },
+  }));
+  const catalog = await PluginCatalog.load([root]);
+  expect(catalog.mcpDeclarations().map(d => d.id)).toEqual(['bad-skills:drive']);
+  expect(catalog.diagnostics).toContainEqual({ code: 'invalid-skills', plugin: 'bad-skills', detail: 'skills' });
+  expect(await catalog.resolveInspect('bad-skills')).toMatchObject({ code: 'plugin', data: {
+    availability: 'partial',
+    skills: [],
+    mcpServers: [{ name: 'drive', transport: 'streamable-http', auth: 'none', diagnostics: [] }],
+  } });
+  expect(await catalog.list()).toEqual([expect.objectContaining({
+    id: 'bad-skills', availability: 'partial',
+    diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'invalid-skills', plugin: 'bad-skills' })]),
+  })]);
+});
+
+it('still rejects skill path escapes even when MCP declarations are valid', async () => {
+  const p = await mcpOnlyFixture('escape-with-mcp', {
+    drive: { transport: 'streamable-http', url: driveUrl },
+  }, { skills: '../outside' });
+  const catalog = await PluginCatalog.load([p.root]);
+  expect(await catalog.list()).toEqual([]);
+  expect(catalog.diagnostics).toEqual([{ code: 'invalid-path', root: p.root }]);
+});
+
+it('still rejects manifests with neither skills nor mcpServers and pure-MCP packages with no usable declaration', async () => {
+  for (const mcpServers of [null, [], 'https://example.com/mcp', 42, './.mcp.json']) {
     const root = await tempRoot();
     await mkdir(join(root, '.codex-plugin'));
     await writeFile(join(root, '.codex-plugin', 'plugin.json'), JSON.stringify({
@@ -188,6 +255,20 @@ it('still rejects manifests with neither skills nor mcpServers and rejects wrong
   const c1 = await PluginCatalog.load([emptyNoSkills.root]);
   expect(await c1.list()).toEqual([]);
   expect(c1.diagnostics).toEqual([{ code: 'invalid-metadata', root: emptyNoSkills.root }]);
+  const broken = await mcpOnlyFixture('broken-mcp', {
+    unsupported: { transport: 'stdio', url: driveUrl },
+    badurl: { transport: 'streamable-http', url: 'http://example.com/mcp' },
+  });
+  const cBroken = await PluginCatalog.load([broken.root]);
+  expect(await cBroken.list()).toEqual([]);
+  expect(cBroken.diagnostics).toEqual([{ code: 'invalid-metadata', root: broken.root }]);
+  const usable = await mcpOnlyFixture('usable-mcp', {
+    good: { transport: 'streamable-http', url: driveUrl },
+    bad: { transport: 'stdio', url: driveUrl },
+  });
+  const cUsable = await PluginCatalog.load([usable.root]);
+  expect(await cUsable.list()).toEqual([expect.objectContaining({ id: 'usable-mcp', availability: 'partial' })]);
+  expect(cUsable.mcpDeclarations().map(d => d.id)).toEqual(['usable-mcp:good']);
   const emptyWithSkills = await skillFixture('empty-with-skills', { mcpServers: {} });
   const c2 = await PluginCatalog.load([emptyWithSkills.root]);
   expect(c2.diagnostics).toEqual([]);

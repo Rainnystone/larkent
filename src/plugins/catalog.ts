@@ -69,18 +69,30 @@ export class PluginCatalog {
         catch (error) { if (error instanceof SyntaxError) throw new Error('invalid-manifest'); throw error; }
         const metadata = extension(manifest.larkent);
         const version = manifest.version ?? metadata.revision;
-        const validSkills = typeof manifest.skills === 'string'
-          || Array.isArray(manifest.skills) && manifest.skills.length > 0 && manifest.skills.every((p: unknown) => typeof p === 'string');
         if (typeof manifest.name !== 'string' || !/^[a-z][a-z0-9-]*$/.test(manifest.name) || typeof version !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(version)
-          || typeof manifest.description !== 'string' || !manifest.description.trim()
-          || (manifest.skills !== undefined && !validSkills)) {
+          || typeof manifest.description !== 'string' || !manifest.description.trim()) {
           throw new Error('invalid-metadata');
         }
         const pluginName = manifest.name as string;
+        // Each capability is validated independently: a malformed skills or
+        // mcpServers declaration disables only that capability and reports a
+        // visible diagnostic; security failures (identity, path escapes) still
+        // reject the package.
+        const skillsShapeValid = manifest.skills === undefined
+          || typeof manifest.skills === 'string'
+          || Array.isArray(manifest.skills) && manifest.skills.length > 0 && manifest.skills.every((p: unknown) => typeof p === 'string');
+        const skillsDiagnostics: PluginDiagnostic[] = [];
+        if (!skillsShapeValid) {
+          if (Array.isArray(manifest.skills)) {
+            for (const entry of manifest.skills) {
+              if (typeof entry === 'string' && !validPath(entry)) throw new Error('invalid-path');
+            }
+          }
+          skillsDiagnostics.push({ code: 'invalid-skills', plugin: pluginName, detail: 'skills' });
+        }
         const mcp = parseMcpServers(pluginName, manifest.mcpServers);
-        if (manifest.skills === undefined && !mcp.declared) throw new Error('invalid-metadata');
         const directories: string[] = [];
-        if (manifest.skills !== undefined) {
+        if (skillsShapeValid && manifest.skills !== undefined) {
           if (Array.isArray(manifest.skills)) {
             for (const path of manifest.skills) directories.push(await inside(base, path));
           } else {
@@ -93,7 +105,7 @@ export class PluginCatalog {
         const skills: SkillContent[] = [];
         const unsupported = ['hooks', 'apps', 'agents'].filter(key => manifest[key] !== undefined)
           .map(detail => ({ code: 'unsupported-content', plugin: pluginName, detail }));
-        diagnostics.push(...unsupported, ...mcp.diagnostics);
+        const capabilityDiagnostics = [...unsupported, ...skillsDiagnostics, ...mcp.diagnostics];
         for (const directory of directories) {
           const name = basename(directory);
           if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error('invalid-skill-name');
@@ -101,7 +113,12 @@ export class PluginCatalog {
           const problems = await requirements([...metadata.requires, ...(metadata.skills[name]?.requires ?? [])]);
           skills.push({ id: `${pluginName}:${name}`, name, aliases: metadata.skills[name]?.aliases ?? [], resource, available: !problems.length, diagnostics: problems });
         }
-        if (!skills.length && !mcp.declared) throw new Error('missing-skills');
+        if (!skills.length && mcp.declarations.length === 0) {
+          if (manifest.skills === undefined || !skillsShapeValid || mcp.containerInvalid || mcp.declared) {
+            throw new Error('invalid-metadata');
+          }
+          throw new Error('missing-skills');
+        }
         if (Object.keys(metadata.skills).some(name => !skills.some(skill => skill.name === name))) throw new Error('invalid-metadata');
         for (const name of new Set(skills.filter(s => skills.filter(other => other.name === s.name).length > 1).map(s => s.name))) {
           const diagnostic = { code: 'skill-conflict', plugin: manifest.name, skill: name };
@@ -109,7 +126,7 @@ export class PluginCatalog {
           for (const skill of skills.filter(s => s.name === name)) { skill.available = false; skill.diagnostics.push(diagnostic); }
         }
         const files = new Map<string, Resource>();
-        const declaredSkills = manifest.skills === undefined
+        const declaredSkills = !skillsShapeValid || manifest.skills === undefined
           ? []
           : Array.isArray(manifest.skills) ? manifest.skills as string[] : [manifest.skills as string];
         const declared = [...declaredSkills, ...metadata.resources];
@@ -122,7 +139,8 @@ export class PluginCatalog {
         for (const [resource, file] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
           hash.update(JSON.stringify([resource, file.path, createHash('sha256').update(file.content).digest('hex')]));
         }
-        plugins.push({ id: pluginName, aliases: metadata.aliases, version, description: manifest.description, diagnostics: [...unsupported, ...mcp.diagnostics], skills, mcpServers: mcp.summaries, mcpDeclarations: mcp.declarations, files, reference: hash.digest('hex'), base, manifest: manifestText, contentRoots, scopes, directories: [...directoryNames].sort() });
+        diagnostics.push(...capabilityDiagnostics);
+        plugins.push({ id: pluginName, aliases: metadata.aliases, version, description: manifest.description, diagnostics: capabilityDiagnostics, skills, mcpServers: mcp.summaries, mcpDeclarations: mcp.declarations, files, reference: hash.digest('hex'), base, manifest: manifestText, contentRoots, scopes, directories: [...directoryNames].sort() });
       } catch (err) {
         const code = err instanceof Error && ['missing-root', 'invalid-root', 'missing-manifest', 'invalid-manifest', 'invalid-metadata', 'invalid-skill-name', 'missing-skills', 'missing-skill-content', 'invalid-path'].includes(err.message)
           ? err.message : 'invalid-package';
@@ -291,6 +309,7 @@ interface ParsedMcpServers {
   declarations: McpServerDeclaration[];
   summaries: McpServerSummary[];
   diagnostics: PluginDiagnostic[];
+  containerInvalid: boolean;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -346,8 +365,19 @@ function parseMcpAuth(
 }
 
 function parseMcpServers(plugin: string, value: unknown): ParsedMcpServers {
-  if (value === undefined) return { declared: false, declarations: [], summaries: [], diagnostics: [] };
-  if (!isPlainRecord(value)) throw new Error('invalid-metadata');
+  if (value === undefined) return { declared: false, declarations: [], summaries: [], diagnostics: [], containerInvalid: false };
+  // A wrong container shape (including a path-like string such as
+  // './.mcp.json') is an unsupported MCP declaration shape: it disables only
+  // the MCP capability, is diagnosed by field name and never reads a file.
+  if (!isPlainRecord(value)) {
+    return {
+      declared: false,
+      declarations: [],
+      summaries: [],
+      diagnostics: [{ code: 'invalid-mcp-servers', plugin, detail: 'mcpServers' }],
+      containerInvalid: true,
+    };
+  }
   const declared = Object.keys(value).length > 0;
   const declarations: McpServerDeclaration[] = [];
   const summaries: McpServerSummary[] = [];
@@ -386,7 +416,7 @@ function parseMcpServers(plugin: string, value: unknown): ParsedMcpServers {
       });
     }
   }
-  return { declared, declarations, summaries, diagnostics };
+  return { declared, declarations, summaries, diagnostics, containerInvalid: false };
 }
 
 function validPath(path: string): boolean {
