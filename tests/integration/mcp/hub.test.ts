@@ -561,6 +561,52 @@ describe('MCP hub', () => {
     expect((await hub.callTool(addedName, {})).content).toEqual([{ type: 'text', text: 'added-result' }]);
   });
 
+  it('re-initializes when a tools refresh hits an expired session', async () => {
+    let toolsListRequests = 0;
+    const srv = await startServer({
+      tools: [{ name: 'first', handler: () => ({ content: [{ type: 'text', text: 'first-result' }] }) }],
+      authorize: ({ rpcMethod }) => {
+        if (rpcMethod === 'tools/list') {
+          toolsListRequests += 1;
+          if (toolsListRequests === 2) return { ok: false, status: 404, body: JSON.stringify({ error: 'expired-session-sentinel' }) };
+        }
+        return { ok: true };
+      },
+    });
+    const root = await pluginRoot('alpha', { drive: { transport: 'streamable-http', url: srv.url } });
+    const catalog = await PluginCatalog.load([root]);
+    const clock = manualClock();
+    const sink = logSink();
+    const hub = createHub(catalog, { servers: { 'alpha:drive': { enabled: true } } }, {
+      logger: sink.logger,
+      timers: clock.timers,
+      random: () => 0.5,
+      backoff: { initialMs: 100, maxMs: 400 },
+    });
+    await waitFor(() => hub.status()[0]?.state === 'connected', 5000, 'connected');
+    await waitFor(() => srv.requests.some(request => request.httpMethod === 'GET' && request.status === 200), 3000, 'sse stream open');
+    srv.setTools([
+      { name: 'first', handler: () => ({ content: [{ type: 'text', text: 'first-result' }] }) },
+      { name: 'added', handler: () => ({ content: [{ type: 'text', text: 'added-result' }] }) },
+    ]);
+    await srv.notifyToolsChanged();
+    await waitFor(
+      () => hub.status()[0]?.state === 'reconnecting' && hub.status()[0]?.reason === 'session-expired',
+      2000,
+      'session expiry during refresh reconnects immediately',
+    );
+    expect(hub.status()[0]).toMatchObject({ state: 'reconnecting', reason: 'session-expired', toolCount: 0 });
+    await waitFor(() => clock.pendingDelays().length === 1 && clock.pendingDelays()[0] === 0, 2000, 'immediate re-init timer');
+    await clock.advance(0);
+    await waitFor(() => hub.status()[0]?.state === 'connected' && hub.status()[0]?.toolCount === 2, 5000, 're-initialized after refresh expiry');
+    expect(srv.initializeCount()).toBe(2);
+    expect(hub.listExposedTools().some(tool => tool.name.endsWith('__added'))).toBe(true);
+    const addedName = exposedName(hub, 'added');
+    expect((await hub.callTool(addedName, {})).content).toEqual([{ type: 'text', text: 'added-result' }]);
+    const observed = JSON.stringify({ status: hub.status(), logs: sink.entries });
+    expect(observed).not.toContain('expired-session-sentinel');
+  });
+
   it('re-resolves credentials on 401 and reconnects once with the rotated value', async () => {
     setEnv('MCP_ROTATE_TOKEN', 'stale-token-sentinel');
     const seenAuth: Array<string | undefined> = [];

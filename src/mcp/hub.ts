@@ -261,9 +261,9 @@ function classifyFailure(error: unknown, context: { timedOut: boolean }): Failur
   const status = httpStatusOf(error);
   if (status !== undefined) {
     if (status === 401 || status === 403) return { category: 'auth', reason: 'http-' + status, status };
-    if (status === 429) return { category: 'transient', reason: 'http-429' };
-    if (status >= 500) return { category: 'transient', reason: 'http-5xx' };
-    return { category: 'protocol', reason: 'http-' + status };
+    if (status === 429) return { category: 'transient', reason: 'http-429', status };
+    if (status >= 500) return { category: 'transient', reason: 'http-5xx', status };
+    return { category: 'protocol', reason: 'http-' + status, status };
   }
   if (error instanceof ProtocolError) {
     return { category: 'protocol', reason: 'protocol-error' };
@@ -539,6 +539,14 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
     startAttempt(server, { fromSlowRetry: true });
   }
 
+  function reconnectAfterSessionExpiry(server: ServerRuntime, excludeCall?: ActiveCall): void {
+    dropConnectedClient(server, excludeCall);
+    resetRetryCounters(server);
+    server.authRetryUsed = false;
+    setServerState(server, 'reconnecting', 'session-expired');
+    scheduleRetry(server, 0, false);
+  }
+
   function enterTransientFailure(server: ServerRuntime, reason: string): void {
     server.retryAttempt += 1;
     server.slowRetryAttempt = 0;
@@ -599,6 +607,10 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
           if (classification.category === 'auth') {
             const status = classification.status ?? 401;
             reconnectAfterAuth(server, 'http-' + status);
+            return;
+          }
+          if (classification.status === 404) {
+            reconnectAfterSessionExpiry(server);
             return;
           }
           dropConnectedClient(server);
@@ -920,11 +932,7 @@ export function createMcpHub(options: CreateMcpHubOptions): McpHub {
 
     const status = httpStatusOf(caught);
     if (status === 404) {
-      dropConnectedClient(server, record);
-      resetRetryCounters(server);
-      server.authRetryUsed = false;
-      setServerState(server, 'reconnecting', 'session-expired');
-      scheduleRetry(server, 0, false);
+      reconnectAfterSessionExpiry(server, record);
       logCall(server.id, exposedName, durationMs, 'session-expired');
       throw new McpCallError('mcp-call-failed', 'session-expired', server.id);
     }
