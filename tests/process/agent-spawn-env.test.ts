@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createDefaultProfileConfig } from '../../src/config/profile-schema';
 import { createRuntimeAgent } from '../../src/runtime/agent-runtime';
-import { jsonlScript, PIN_AGENT_KINDS } from '../helpers/scripted-jsonl-cli';
+import { jsonlScript, PIN_AGENT_KINDS, pinProfileOptions } from '../helpers/scripted-jsonl-cli';
 import { createTmpProfile, type TmpProfile } from '../helpers/tmp-profile';
 import { DEVIN_ACP_FIXTURE_SOURCE } from '../helpers/devin-acp-cli';
 
@@ -65,7 +65,7 @@ it.each(PIN_AGENT_KINDS)('%s inherits existing integration settings without brid
 const argv = process.argv.slice(2);
 if (argv.includes('--version')) { console.log('0.0.0-synthetic'); process.exit(0); }
 if (argv.includes('--help')) { console.log('Usage: agent --output-format stream-json --approve-mcps'); process.exit(0); }
-if (${JSON.stringify(kind)} === 'claude' || ${JSON.stringify(kind)} === 'codex') for await (const chunk of process.stdin) {}
+if (${JSON.stringify(kind)} === 'claude' || ${JSON.stringify(kind)} === 'codex' || ${JSON.stringify(kind)} === 'pi') for await (const chunk of process.stdin) {}
 const answer = JSON.stringify(Object.fromEntries(${JSON.stringify(keys)}.map(key => [key, process.env[key]])));
 ${DEVIN_ACP_FIXTURE_SOURCE}
 if (${JSON.stringify(kind)} === 'devin') { await serveDevinAcp({lines:[answer]}); await new Promise(() => {}); }
@@ -78,6 +78,7 @@ for (const line of ${JSON.stringify(jsonlScript(kind, 'success').lines)}) {
   const cfg = createDefaultProfileConfig({
     agentKind: kind, binaryPath: binary,
     accounts: { app: { id: 'cli_synthetic', secret: 'synthetic', tenant: 'feishu' } },
+    options: pinProfileOptions(kind),
     ...(kind === 'codex' ? { codex: { binaryPath: binary, codexHome: tmp.profile, inheritCodexHome: false } } : {}),
   });
   const agent = createRuntimeAgent(cfg, { profileDir: tmp.profile });

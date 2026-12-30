@@ -16,7 +16,7 @@ import { installBridgeContractCli } from '../helpers/bridge-contract-cli';
 import type { buildToolProcess } from '../helpers/bridge-tool-process';
 import { writeExternalPlugin } from '../helpers/external-plugin';
 import { createRecordingLarkChannel } from '../helpers/recording-lark-channel';
-import type { PinAgentKind } from '../helpers/scripted-jsonl-cli';
+import { pinProfileOptions, type PinAgentKind } from '../helpers/scripted-jsonl-cli';
 import { createTmpProfile } from '../helpers/tmp-profile';
 import type { startChannel as sourceStartChannel } from '../../src/bot/channel';
 
@@ -78,6 +78,7 @@ export function registerSevenCliContract(input: SevenCliContractDeps): void {
       accounts: { app: { id: 'cli_synthetic', secret: 'synthetic', tenant: 'feishu' } },
       access: { allowedUsers: ['ou_synthetic', 'ou_mate'], allowedChats: ['oc_synthetic'] },
       preferences: { requireMentionInGroup: true, messageReply: 'text', messageReplyMigrated: true, cotMessages: 'off' },
+      options: pinProfileOptions(kind),
       ...(kind === 'codex' ? { codex: { binaryPath: runtime.path, codexHome: nativeHome, inheritCodexHome: false, ignoreUserConfig: false, ignoreRules: false } } : {}),
     });
     if (kind === 'claude' || kind === 'codex') cfg.permissions = { defaultAccess: 'workspace', maxAccess: 'workspace' };

@@ -14,6 +14,7 @@ import {
   installKindCli,
   jsonlScript,
   pinAgentKind,
+  pinProfileOptions,
   stabilizePinSnapshot,
   type PinAgentKind,
 } from '../../helpers/scripted-jsonl-cli.js';
@@ -156,6 +157,7 @@ async function startParityBot(kind: PinAgentKind): Promise<{
     accounts: { app: { id: `cli_${kind}`, secret: 'secret', tenant: 'feishu' } },
     access: { allowedUsers: ['ou_user'] },
     preferences: { messageReply: 'card' },
+    options: pinProfileOptions(kind),
     ...(kind === 'codex'
       ? { codex: { binaryPath: installed.fake.path, inheritCodexHome: false } }
       : {}),
