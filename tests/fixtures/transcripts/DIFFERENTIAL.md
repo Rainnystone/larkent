@@ -10,13 +10,18 @@ snapshots; intentional liveness and tool-pairing changes need explicit review.
 
 | Input provenance | Sequences | Meaning |
 | --- | ---: | --- |
-| D03a `<kind>/*.jsonl` | 45 | Six owner-machine captures for each of seven kinds, plus three tool-free MiniMax Code captures |
+| D03a `<kind>/*.jsonl` | 48 | Six owner-machine captures for each of seven kinds, plus three tool-free MiniMax Code captures and three tool-free Pi captures |
 | Existing Grok / Antigravity JSONL and Grok stderr | 15 | Existing recorded inputs, replayed without recapture |
-| `goldens/stderr/` | 47 | All 12 samples; the five unattributed network samples are applied to every kind's `fail` seam |
+| `goldens/stderr/` | 52 | All 12 samples; the five unattributed network samples are applied to every kind's `fail` seam |
 | Existing envelope classifier matrices | 22 | Synthetic text examples through Antigravity's result boundary |
 | Frozen `unit-inputs/<kind>.json` | 261 | Protocol sequences from the existing unit tests, with source test names |
-| `synthetic-boundaries.ts` | 56 | Seven deliberately constructed sequences for each of eight kinds |
-| Total | 446 | Complete emitted event sequences, including empty sequences |
+| `synthetic-boundaries.ts` | 63 | Seven deliberately constructed sequences for each of nine kinds |
+| Total | 461 | Complete emitted event sequences, including empty sequences |
+
+The Pi rows are later additions (three tool-free real captures, five
+network-stderr sequences applied to Pi's fail seam, and seven synthetic
+boundaries), bringing the baseline from the 446 sequences described below to
+461.
 
 Only D03a and the existing recorded fixtures support claims about real CLI
 output. Unit inputs, the envelope matrices, cross-kind network assignments
@@ -52,7 +57,8 @@ module mocking is used by the committed replay tests.
 The 261 sequences come from 16 test files. Kinds: Claude 15, Codex 29, Kimi 9,
 Grok 123, Cursor 16, Antigravity 56, Devin 13. MiniMax Code contributes none:
 its unit tests are new and are not part of the frozen `222d4c72` corpus, so
-`unit-inputs/minimax-code.json` is an empty array. The JSON includes each original
+`unit-inputs/minimax-code.json` is an empty array. Pi likewise contributes
+none, so `unit-inputs/pi.json` is an empty array. The JSON includes each original
 source path, test title, per-test instance ordinal, call order and arguments,
 including calls after termination and Devin's history-replay flag. These are
 frozen inputs, independent of later changes to the originating unit tests.
