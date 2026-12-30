@@ -15,6 +15,7 @@ import {
   PIN_AGENT_KINDS,
   adapterDisplayName,
   pinAgentKind,
+  pinProfileOptions,
   type PinAgentKind,
 } from '../../helpers/scripted-jsonl-cli.js';
 import { createTmpProfile, type TmpProfile } from '../../helpers/tmp-profile.js';
@@ -169,6 +170,7 @@ async function createHarness(kind: PinAgentKind): Promise<{
         tenant: 'feishu',
       },
     },
+    options: pinProfileOptions(kind),
     ...(kind === 'codex' ? { codex: { binaryPath: '/usr/local/bin/codex', inheritCodexHome: false } } : {}),
   });
   const workspaces = new WorkspaceStore(join(tmp.profile, 'workspaces.json'));

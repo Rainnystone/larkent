@@ -2,10 +2,8 @@ import { readFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { writeScriptedJsonlExecutable, type ScriptedJsonlExecutable } from './fake-executable.js';
 
-export const PIN_AGENT_KINDS = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code'] as const;
-// Pi joins the parity matrix in the cross-kind process/integration ticket; the
-// helper switches already accept it so fixture-level tests can drive Pi early.
-export type PinAgentKind = (typeof PIN_AGENT_KINDS)[number] | 'pi';
+export const PIN_AGENT_KINDS = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code', 'pi'] as const;
+export type PinAgentKind = (typeof PIN_AGENT_KINDS)[number];
 
 export function pinProfileOptions(kind: PinAgentKind): Record<string, unknown> {
   return kind === 'pi' ? { model: 'deepseek/deepseek-flash', thinking: 'max' } : {};
