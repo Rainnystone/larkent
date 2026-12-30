@@ -8,6 +8,7 @@ import { CursorJsonlTranslator } from '../../../src/agent/cursor/jsonl.js';
 import { GrokJsonlTranslator } from '../../../src/agent/grok/jsonl.js';
 import { KimiJsonlTranslator } from '../../../src/agent/kimi/jsonl.js';
 import { MinimaxCodeJsonlTranslator } from '../../../src/agent/minimax-code/jsonl.js';
+import { PiJsonlTranslator } from '../../../src/agent/pi/jsonl.js';
 import { DevinTranscriptTranslator } from '../../../src/agent/devin/transcript.js';
 import { AGENT_KINDS, type AgentKind } from '../../../src/agent/registry.js';
 import { OUTBOUND_SKIP_CLI_SENT_METRIC } from '../../../src/card/direct-im-send.js';
@@ -352,6 +353,37 @@ function eventsFromKindJsonl(kind: AgentKind, success: boolean): AgentEvent[] {
           type: 'exec.completed',
           result: { type: 'exec.result', status: 'succeeded', output: ANSWER, sessionId: 'sess' },
         }),
+      ];
+    }
+    case 'pi': {
+      const t = new PiJsonlTranslator();
+      return [
+        ...t.translate({ type: 'session', version: 3, id: 'sess', timestamp: '2026-12-30T05:00:00.000Z', cwd: '/tmp' }),
+        ...t.translate({ type: 'tool_execution_start', toolCallId: 'tool-1', toolName: 'Bash', args: { command } }),
+        ...t.translate({
+          type: 'tool_execution_end',
+          toolCallId: 'tool-1',
+          toolName: 'Bash',
+          result: { content: [{ type: 'text', text: output }] },
+          isError: !success,
+        }),
+        ...t.translate({ type: 'message_start', message: { role: 'assistant', content: [] } }),
+        ...t.translate({
+          type: 'message_update',
+          assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: ANSWER },
+        }),
+        ...t.translate({
+          type: 'message_end',
+          message: {
+            role: 'assistant',
+            provider: 'deepseek',
+            model: 'deepseek-flash',
+            stopReason: 'stop',
+            content: [{ type: 'text', text: ANSWER }],
+            usage: { input: 1, output: 1, cacheRead: 0, reasoning: 0, cost: { total: 0 } },
+          },
+        }),
+        ...t.translate({ type: 'agent_settled', aborted: false }),
       ];
     }
     case 'devin': {

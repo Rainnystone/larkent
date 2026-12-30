@@ -129,6 +129,8 @@ describe('agent preflight diagnostics', () => {
       ['agent-version-check-nonzero-exit', '✗ 本地 Codex CLI 不可用：`codex --version` 退出码为 42。'],
       ['agent-version-check-empty-output', '✗ 本地 Codex CLI 不可用：`codex --version` 没有返回版本信息。'],
       ['agent-access-unsupported', '✗ 本地 Codex CLI 不支持请求的访问档位。'],
+      ['agent-options-invalid', '✗ 本地 Codex CLI 配置无效。'],
+      ['agent-binary-launcher-unsupported', '✗ 本地 Codex CLI 的启动器无法解析，已拒绝回退到 shell shim。'],
     ] as const;
 
     for (const [code, firstLine] of cases) {
@@ -148,6 +150,57 @@ describe('agent preflight diagnostics', () => {
       expect(message).toContain(`错误码：${code}`);
       expect(message).not.toContain('/opt/homebrew');
     }
+  });
+
+  it('formats agent-options-invalid with field, expected, actual, paste-ready detail, and error code', () => {
+    const err = new AgentPreflightError({
+      code: 'agent-options-invalid',
+      agentId: 'pi',
+      agentName: 'Pi',
+      command: 'pi',
+      field: 'agent.options.model',
+      expected: 'provider/model',
+      actual: 'missing',
+      detail: '缺少 Pi 模型配置。\n"agent.options": { "model": "deepseek/deepseek-flash", "thinking": "max" }',
+    });
+    const message = formatAgentPreflightError(err);
+    expect(message).toContain('agent-options-invalid');
+    expect(message).toContain('字段：agent.options.model');
+    expect(message).toContain('期望：provider/model');
+    expect(message).toContain('当前：missing');
+    expect(message).toContain('"agent.options": { "model": "deepseek/deepseek-flash", "thinking": "max" }');
+  });
+
+  it('formats agent-binary-launcher-unsupported with the launcher detail', () => {
+    const err = new AgentPreflightError({
+      code: 'agent-binary-launcher-unsupported',
+      agentId: 'pi',
+      agentName: 'Pi',
+      command: 'pi',
+      detail: '未能从 shim 解析出 cli.js。请在 profile 的 agent.binaryPath 中填写 dist/bundle/cli.js 绝对路径。',
+    });
+    const message = formatAgentPreflightError(err);
+    expect(message).toContain('agent-binary-launcher-unsupported');
+    expect(message).toContain('dist/bundle/cli.js');
+    expect(message).toContain('拒绝回退');
+  });
+
+  it('preserves CLI stderr and stdout verbatim on version-check failures', () => {
+    const err = new AgentPreflightError({
+      code: 'agent-version-check-nonzero-exit',
+      agentId: 'pi',
+      agentName: 'Pi',
+      command: '/usr/bin/node',
+      binaryPath: '/usr/bin/node',
+      args: ['/opt/pi/cli.js', '--version'],
+      exitCode: 1,
+      stderrExcerpt: 'Error: Pi requires Node.js >= 22.19.0 (current: v22.12.0)',
+      stdoutExcerpt: 'engine check failed',
+    });
+    const message = formatAgentPreflightError(err);
+    expect(message).toContain('Error: Pi requires Node.js >= 22.19.0 (current: v22.12.0)');
+    expect(message).toContain('engine check failed');
+    expect(message).toContain('错误码：agent-version-check-nonzero-exit');
   });
 });
 

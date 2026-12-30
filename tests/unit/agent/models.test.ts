@@ -41,6 +41,12 @@ describe('agent model catalog', () => {
     expect(resolveModelArg('minimax-code', 'gpt-5-codex')).toBeUndefined();
   });
 
+  it('offers only the default sentinel for Pi because the model lives in agent.options', () => {
+    expect(supportedModels('pi').map((m) => m.value)).toEqual([DEFAULT_MODEL]);
+    expect(normalizeModelSelection('pi', 'deepseek/deepseek-flash')).toBe(DEFAULT_MODEL);
+    expect(resolveModelArg('pi', 'deepseek/deepseek-flash')).toBeUndefined();
+  });
+
   it('treats unset and the default sentinel as "use agent default"', () => {
     expect(isDefaultModel(undefined)).toBe(true);
     expect(isDefaultModel('')).toBe(true);
