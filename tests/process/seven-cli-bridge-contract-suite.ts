@@ -30,6 +30,9 @@ process.env.LARK_BRIDGE_TOOL_TIMEOUT_MS = process.platform === 'win32' ? '120000
 // wider budget than the single-file run did.
 const CONTRACT_ROW_TIMEOUT_MS = process.platform === 'win32' ? 600_000 : 240_000;
 const TURN_WAIT_TIMEOUT_MS = process.platform === 'win32' ? 120_000 : 30_000;
+// A closed loopback port can be rebound by another test process on the same runner
+// before the revoked probe connects; wait for the endpoint to be observably closed.
+const CLOSED_RUN_WAIT_TIMEOUT_MS = 60_000;
 const CORRECTED_PREVIEW = [
   { category: 'needs-input', code: 'missing-end-at' },
   { category: 'ok', data: { totalCount: 3, local: { nextFires: ['2026-10-19 09:00', '2026-10-20 09:00', '2026-10-21 09:00'] } } },
@@ -121,8 +124,7 @@ export function registerSevenCliContract(input: SevenCliContractDeps): void {
       expect(report.prompt).not.toContain('Read data.json');
       expect(report.prompt).not.toContain(runs.at(-1)!.toolEnv!.LARK_BRIDGE_TOOL_TOKEN);
       expect(report.calls.find((call: any) => call.operation === 'plugins.list' && call.result.category === 'validation-failed').result.code).toBe('unknown-field');
-      const revoked = await client.call({ version: 1, operation: 'plugins.list' }, runs.at(-1)!.toolEnv);
-      expect(JSON.parse(revoked.stdout)).toMatchObject({ category: 'unavailable', code: 'run-connection-closed' });
+      await expectRunConnectionClosed(client, runs.at(-1)!.toolEnv);
       return report;
     };
     const calls = (report: any, operation: string) => report.calls.filter((call: any) => call.operation === operation).map((call: any) => call.result);
@@ -199,7 +201,7 @@ export function registerSevenCliContract(input: SevenCliContractDeps): void {
     const forged = await client.call({ version: 1, operation: 'plugins.list' }, { ...active, LARK_BRIDGE_TOOL_TOKEN: prior.LARK_BRIDGE_TOOL_TOKEN });
     expect(JSON.parse(forged.stdout)).toMatchObject({ category: 'unauthorized', code: 'invalid-run-credential' });
     await send('/stop');
-    expect(JSON.parse((await client.call({ version: 1, operation: 'plugins.list' }, active)).stdout)).toMatchObject({ category: 'unavailable', code: 'run-connection-closed' });
+    await expectRunConnectionClosed(client, active);
     expect(await readFile(nativeMarker, 'utf8')).toBe('{"syntheticNativePlugin":"enabled"}');
     if (kind === 'claude') expect(created.argv.slice(created.argv.indexOf('--permission-mode'), created.argv.indexOf('--permission-mode') + 2)).toEqual(['--permission-mode', 'acceptEdits']);
     if (kind === 'codex') {
@@ -208,4 +210,14 @@ export function registerSevenCliContract(input: SevenCliContractDeps): void {
       expect(managed.argv).not.toContain('--ignore-user-config'); expect(managed.argv).not.toContain('--ignore-rules');
     }
   }, CONTRACT_ROW_TIMEOUT_MS);
+}
+
+async function expectRunConnectionClosed(
+  client: Awaited<ReturnType<typeof buildToolProcess>>,
+  env: NodeJS.ProcessEnv | undefined,
+): Promise<void> {
+  await vi.waitFor(async () => {
+    const revoked = await client.call({ version: 1, operation: 'plugins.list' }, env);
+    expect(JSON.parse(revoked.stdout)).toMatchObject({ category: 'unavailable', code: 'run-connection-closed' });
+  }, { timeout: CLOSED_RUN_WAIT_TIMEOUT_MS, interval: 250 });
 }

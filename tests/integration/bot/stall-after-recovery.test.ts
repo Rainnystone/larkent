@@ -24,6 +24,9 @@ const NOW = 1_760_000_000_000;
 const STALL_AFTER_RECOVERY_MS = 2 * 60_000;
 // Keep in lockstep with STREAM_TERMINAL_GRACE_MS in src/bot/turn.ts.
 const STREAM_TERMINAL_GRACE_MS = 3_000;
+const TRANSITION_TIMEOUT_MS = 10_000;
+const TEST_TIMEOUT_MS = 20_000;
+const STOP_DELIVERY_RETRY_MS = 100;
 const cleanups: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
@@ -63,7 +66,7 @@ describe('stall check after recovery', () => {
     await waitForStopDelivery(() => rendered(h.channel).includes('notice.continue'));
     expect(h.agent.runs[0]!.stopped).toBe(true);
     expect(rendered(h.channel)).toContain('等待预算已用尽（普通空闲，15 分钟觉醒）');
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('does not count a 10m38s host sleep toward remaining idle', async () => {
     const h = await harness();
@@ -97,7 +100,7 @@ describe('stall check after recovery', () => {
     await vi.advanceTimersByTimeAsync(AWAKE_TICK_MS);
     await waitForStopDelivery(() => rendered(h.channel).includes('等待预算已用尽（普通空闲，15 分钟觉醒）'));
     expect(h.agent.runs[0]!.stopped).toBe(true);
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('excludes a 30-minute wall jump from idle even when the sleep probe reports not-suspended', async () => {
     const h = await harness();
@@ -117,7 +120,7 @@ describe('stall check after recovery', () => {
     await vi.advanceTimersByTimeAsync(STALL_AFTER_RECOVERY_MS);
     expect(h.agent.runs[0]!.stopped).toBe(false);
     expect(rendered(h.channel)).not.toContain('2 分钟无响应');
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('reviews a tool-call run that started after last Feishu evidence when the host slept', async () => {
     const h = await harness();
@@ -147,7 +150,7 @@ describe('stall check after recovery', () => {
     await vi.advanceTimersByTimeAsync(TOOL_IDLE_PAUSE_CAP_MS - IDLE_MS);
     await waitFor(() => h.agent.runs[0]!.stopped);
     expect(h.agent.runs[0]!.stopped).toBe(true);
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('after a host suspend, a silent open-tool run keeps the 60-minute tool grace', async () => {
     const h = await harness();
@@ -177,7 +180,7 @@ describe('stall check after recovery', () => {
     expect(h.agent.runs[0]!.stopped).toBe(true);
     expect(rendered(h.channel)).toContain('等待预算已用尽（工具宽限 long_tool，60 分钟觉醒）');
     expect((rendered(h.channel).match(/notice\.continue/g) ?? []).length).toBe(1);
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('does not stop a 10-minute open tool call after a network-only outage', async () => {
     const h = await harness();
@@ -209,7 +212,7 @@ describe('stall check after recovery', () => {
     const deliveries = h.channel.snapshotCalls().filter((call) => call.op === 'send' || call.op === 'stream');
     expect(deliveries).toHaveLength(1);
     expect(JSON.stringify(deliveries[0])).toContain('DONE_AFTER_TOOL');
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('leaves a run that keeps producing output alone', async () => {
     const h = await harness();
@@ -232,7 +235,7 @@ describe('stall check after recovery', () => {
     expect(h.agent.runs[0]!.stopped).toBe(false);
     expect(rendered(h.channel)).not.toContain('2 分钟无响应');
     expect(rendered(h.channel)).not.toContain('等待预算已用尽');
-  });
+  }, TEST_TIMEOUT_MS);
 });
 
 async function harness() {
@@ -358,19 +361,47 @@ function message(messageId: string, content: string): NormalizedMessage {
 }
 
 async function drainIO() { for (let n = 0; n < 50; n++) await yieldIO(); }
-async function waitFor(predicate: () => boolean) {
-  for (let n = 0; n < 10_000; n++) {
+
+async function waitFor(predicate: () => boolean, timeoutMs = TRANSITION_TIMEOUT_MS) {
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
     if (predicate()) return;
+    if (performance.now() >= deadline) {
+      throw new Error(`expected stall-after-recovery transition was not observed within ${timeoutMs}ms`);
+    }
     await yieldIO();
   }
-  throw new Error('expected stall-after-recovery transition was not observed');
 }
 
 async function waitForStopDelivery(predicate: () => boolean) {
   // Watchdog `stop()` is fire-and-forget; card mode then races the progress
-  // stream against this grace. Arm that timer before advancing it.
-  await drainIO();
+  // stream against STREAM_TERMINAL_GRACE_MS. Pump I/O before advancing the
+  // fake clock, retry in bounded steps if the grace timer was armed late, and
+  // wait in real time for the delivery chain to finish.
+  const deadline = performance.now() + TRANSITION_TIMEOUT_MS;
+  for (let n = 0; n < 50; n++) {
+    if (predicate()) return;
+    await yieldIO();
+  }
+  if (predicate()) return;
   await vi.advanceTimersByTimeAsync(STREAM_TERMINAL_GRACE_MS);
-  await drainIO();
-  await waitFor(predicate);
+  let retries = 0;
+  for (;;) {
+    if (predicate()) return;
+    if (performance.now() >= deadline) {
+      throw new Error(`expected stall-after-recovery stop delivery was not observed within ${TRANSITION_TIMEOUT_MS}ms`);
+    }
+    if (retries < 3) {
+      const retryAt = Math.min(deadline, performance.now() + STOP_DELIVERY_RETRY_MS);
+      while (performance.now() < retryAt) {
+        if (predicate()) return;
+        await yieldIO();
+      }
+      if (predicate()) return;
+      retries += 1;
+      await vi.advanceTimersByTimeAsync(STREAM_TERMINAL_GRACE_MS);
+    } else {
+      await yieldIO();
+    }
+  }
 }

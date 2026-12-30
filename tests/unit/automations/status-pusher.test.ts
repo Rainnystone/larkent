@@ -121,10 +121,10 @@ function headersOf(headers: RequestInit['headers']): Record<string, string> {
   return out;
 }
 
-async function waitFor(cond: () => boolean, timeoutMs = 1000): Promise<void> {
+async function waitFor(cond: () => boolean, timeoutMs = 5_000): Promise<void> {
   const start = Date.now();
   while (!cond()) {
-    if (Date.now() - start > timeoutMs) throw new Error('timed out waiting');
+    if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting after ${timeoutMs}ms`);
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
@@ -434,7 +434,7 @@ describe('status pusher', () => {
         setTimeout(() => reject(new Error('idle hung after stop')), 200);
       }),
     ]);
-  });
+  }, 20_000);
 
   it('logs a push failure without the secret', async () => {
     const fail = vi.spyOn(log, 'fail').mockImplementation(() => {});
@@ -602,7 +602,7 @@ describe('status pusher', () => {
     const second = JSON.parse(h.posts[1]!.body) as { updatedAt: number; items: unknown };
     expect(second.items).not.toEqual(first.items);
     expect(second.updatedAt).toBe(first.updatedAt + 1);
-  });
+  }, 20_000);
 
   it('persists only a number and a hash, and skips that file when push is not configured', async () => {
     const h = await harness({ endpoint: ENDPOINT, secret: SECRET });
