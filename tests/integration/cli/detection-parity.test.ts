@@ -21,6 +21,7 @@ import { DevinAdapter } from '../../../src/agent/devin/adapter.js';
 import { GrokAdapter } from '../../../src/agent/grok/adapter.js';
 import { KimiAdapter } from '../../../src/agent/kimi/adapter.js';
 import { MinimaxCodeAdapter } from '../../../src/agent/minimax-code/adapter.js';
+import { PiAdapter } from '../../../src/agent/pi/adapter.js';
 import { FakeAgentAdapter } from '../../helpers/fake-agent.js';
 import { createFakeChannel, type FakeChannel } from '../../helpers/fake-channel.js';
 import { writeVersionExecutable, writeScriptedJsonlExecutableFile } from '../../helpers/fake-executable.js';
@@ -248,6 +249,11 @@ async function missingAdapter(kind: PinAgentKind, root: string) {
       return new DevinAdapter({ binary: missing });
     case 'minimax-code':
       return new MinimaxCodeAdapter({ binary: missing });
+    case 'pi':
+      return new PiAdapter({
+        binary: missing,
+        agentOptions: { model: 'deepseek/deepseek-flash', thinking: 'max' },
+      });
     default: {
       const _never: never = kind;
       throw new Error(`unhandled agent kind: ${String(_never)}`);
@@ -291,6 +297,7 @@ function missingDoctorEchoCheck(kind: PinAgentKind): string {
     case 'antigravity':
     case 'devin':
     case 'minimax-code':
+    case 'pi':
       return 'failed';
     default: {
       const _never: never = kind;
