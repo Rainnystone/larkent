@@ -10,6 +10,7 @@ import {
   piToolsForAccess,
   preferencesModelIssue,
   requiredPiOptionsDiagnosticFields,
+  runModelIssue,
 } from '../../../src/agent/pi/options.js';
 
 describe('pi agent options', () => {
@@ -80,6 +81,15 @@ describe('pi agent options', () => {
       actual: 'deepseek/deepseek-flash',
     });
     expect(preferencesModelIssue('deepseek/deepseek-flash').detail).toMatch(/agent\.options\.model/);
+  });
+
+  it('diagnoses run-level model overrides separately from preferences.model', () => {
+    expect(runModelIssue('deepseek/deepseek-flash')).toMatchObject({
+      field: 'model',
+      expected: 'unset',
+      actual: 'deepseek/deepseek-flash',
+    });
+    expect(runModelIssue('deepseek/deepseek-flash').detail).toMatch(/agent\.options\.model/);
   });
 
   it('maps all three access levels without inventing extra options', () => {
