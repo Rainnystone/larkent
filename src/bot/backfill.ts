@@ -125,11 +125,11 @@ export async function runBackfill(deps: RunBackfillDeps): Promise<boolean> {
     windowEnd: now,
   };
   // Persist incompleteFrom before any network so a crash or abort keeps the
-  // window. markScanComplete is the only path that clears it.
-  deps.ledger.markScanIncomplete(origin);
+  // window. The synchronous mark returns this scan's ownership token; later
+  // marks bump the ledger epoch, so completion may clear only what this scan
+  // marked and actually covered.
+  const scanToken = deps.ledger.markScanIncomplete(origin);
   await deps.ledger.flush();
-  const incompleteFrom = deps.ledger.getIncompleteFrom();
-  const incompleteEpoch = deps.ledger.getIncompleteEpoch();
 
   log.info('backfill', 'trigger', {
     windowStart: window.windowStart,
@@ -230,7 +230,7 @@ export async function runBackfill(deps: RunBackfillDeps): Promise<boolean> {
     return false;
   }
 
-  deps.ledger.markScanComplete(window.windowEnd, now, incompleteFrom, incompleteEpoch);
+  deps.ledger.markScanComplete(window.windowEnd, now, scanToken, window.windowStart);
   if (truncatedFrom !== undefined) deps.ledger.markScanIncomplete(truncatedFrom);
   log.info('backfill', 'done', {
     chats: inScope.chats.length,

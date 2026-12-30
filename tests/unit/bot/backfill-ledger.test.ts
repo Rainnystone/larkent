@@ -317,7 +317,9 @@ describe('BackfillLedger', () => {
     const reloaded = new BackfillLedger(file, { now: () => now });
     await reloaded.load();
     expect(reloaded.getIncompleteFrom()).toBe(now - 60_000);
-    reloaded.markScanComplete(now, now, now - 60_000);
+    const token = reloaded.markScanIncomplete(now - 60_000);
+    expect(token).toEqual({ anchor: now - 60_000, epoch: 1 });
+    reloaded.markScanComplete(now, now, token, now - 60_000);
     await reloaded.flush();
     expect(reloaded.getIncompleteFrom()).toBeUndefined();
     expect(reloaded.getLastBackfillEnd()).toBe(now);
@@ -333,10 +335,11 @@ describe('BackfillLedger', () => {
     const { ledger } = await fixture(() => now);
     await ledger.load();
     ledger.touchLive(now - 60_000);
-    const epoch = ledger.getIncompleteEpoch();
-    ledger.markScanIncomplete(now - 5_000);
-    ledger.markScanComplete(now, now, undefined, epoch);
-    expect(ledger.getIncompleteFrom()).toBe(now - 5_000);
+    const scan = ledger.markScanIncomplete(now - 5_000);
+    ledger.markScanIncomplete(now - 60_000);
+    ledger.markScanComplete(now, now, scan, now - 60_000);
+    expect(ledger.getIncompleteFrom()).toBe(now - 60_000);
+    await ledger.flush();
   });
 
   it('keeps incompleteFrom when a mid-scan mark does not change the numeric min', async () => {
@@ -344,17 +347,41 @@ describe('BackfillLedger', () => {
     const { ledger } = await fixture(() => now);
     await ledger.load();
     ledger.markScanIncomplete(100);
-    const epoch = ledger.getIncompleteEpoch();
+    const scan = ledger.markScanIncomplete(100);
+    expect(scan).toEqual({ anchor: 100, epoch: 2 });
     expect(ledger.getIncompleteFrom()).toBe(100);
 
-    ledger.markScanIncomplete(200);
-    ledger.markScanComplete(now, now, 100, epoch);
-    expect(ledger.getIncompleteFrom()).toBe(100);
-
-    const again = ledger.getIncompleteEpoch();
     ledger.markScanIncomplete(100);
-    ledger.markScanComplete(now, now, 100, again);
+    ledger.markScanComplete(now, now, scan, 0);
     expect(ledger.getIncompleteFrom()).toBe(100);
+    await ledger.flush();
+  });
+
+  it('clears only the marker its token owns and leaves markers outside the covered window', async () => {
+    const now = 1_760_000_000_000;
+    const { ledger } = await fixture(() => now);
+    await ledger.load();
+
+    const covered = ledger.markScanIncomplete(now - 60_000);
+    ledger.markScanComplete(now, now, covered, now - 120_000);
+    expect(ledger.getIncompleteFrom()).toBeUndefined();
+
+    ledger.markScanIncomplete(now - 3 * 60_000);
+    const truncated = ledger.markScanIncomplete(now - 120_000);
+    expect(truncated).toEqual({ anchor: now - 3 * 60_000, epoch: 3 });
+    ledger.markScanComplete(now, now, truncated, now - 120_000);
+    expect(ledger.getIncompleteFrom()).toBe(now - 3 * 60_000);
+    await ledger.flush();
+  });
+
+  it('does not clear without a token', async () => {
+    const now = 1_760_000_000_000;
+    const { ledger } = await fixture(() => now);
+    await ledger.load();
+    ledger.markScanIncomplete(now - 60_000);
+    ledger.markScanComplete(now, now, undefined, now - 120_000);
+    expect(ledger.getIncompleteFrom()).toBe(now - 60_000);
+    await ledger.flush();
   });
 
   it('touchLive writes lastLiveAt, exposes getters, and persists at most once per 30s', async () => {

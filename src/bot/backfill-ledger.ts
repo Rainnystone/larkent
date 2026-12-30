@@ -11,6 +11,13 @@ export const LIVE_WATERMARK_THROTTLE_MS = 30_000;
 
 export type IntakeSource = 'ws' | 'backfill';
 
+export interface BackfillScanToken {
+  /** Ledger incompleteFrom right after this mark (earliest of prior and this anchor). */
+  readonly anchor: number;
+  /** Ledger epoch right after this mark; a later mark changes it. */
+  readonly epoch: number;
+}
+
 export interface BackfillLedgerOptions {
   now?: () => number;
   /** Defaults to `2 ×` the spec lookback. Supervisor passes the live config getter. */
@@ -130,35 +137,34 @@ export class BackfillLedger {
     return this.incompleteFrom;
   }
 
-  getIncompleteEpoch(): number {
-    return this.incompleteEpoch;
-  }
-
-  markScanIncomplete(anchor: number): void {
-    if (!Number.isFinite(anchor)) return;
+  markScanIncomplete(anchor: number): BackfillScanToken | undefined {
+    if (!Number.isFinite(anchor)) return undefined;
     this.incompleteFrom = this.incompleteFrom === undefined
       ? anchor
       : Math.min(this.incompleteFrom, anchor);
     this.incompleteEpoch += 1;
     this.schedulePersist();
+    return { anchor: this.incompleteFrom, epoch: this.incompleteEpoch };
   }
 
   markScanComplete(
     windowEnd: number,
     now: number,
-    incompleteFromAtStart?: number,
-    incompleteEpochAtStart?: number,
+    token: BackfillScanToken | undefined,
+    coveredFrom: number,
   ): void {
     if (!Number.isFinite(windowEnd) || !Number.isFinite(now)) return;
     this.lastBackfillEnd = windowEnd;
-    // A mid-scan unrecord (old-bridge handoff) can mark incompleteFrom after
-    // this scan started without changing the numeric min. Epoch is the source
-    // of truth when the caller snapshotted it; otherwise fall back to value
-    // equality. The live watermark is owned by FeishuLink, not scan completion.
-    const epochUnchanged = incompleteEpochAtStart === undefined
-      ? this.incompleteFrom === incompleteFromAtStart
-      : this.incompleteEpoch === incompleteEpochAtStart;
-    if (epochUnchanged) this.incompleteFrom = undefined;
+    // Ownership is the token returned by this scan's own mark: any later
+    // mark bumps the epoch, so a concurrent unrecord marker is preserved
+    // even when it does not lower the numeric min. A marker earlier than
+    // the range this scan actually covered also stays for a later scan.
+    const ownsMarker = token !== undefined
+      && this.incompleteEpoch === token.epoch
+      && this.incompleteFrom === token.anchor;
+    if (ownsMarker && Number.isFinite(coveredFrom) && token.anchor >= coveredFrom) {
+      this.incompleteFrom = undefined;
+    }
     this.prune();
     this.schedulePersist();
   }
