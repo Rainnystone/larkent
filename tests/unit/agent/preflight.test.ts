@@ -194,6 +194,7 @@ describe('agent preflight diagnostics', () => {
       binaryPath: '/usr/bin/node',
       args: ['/opt/pi/cli.js', '--version'],
       exitCode: 1,
+      includeRawOutput: true,
       stderrExcerpt: 'Error: Pi requires Node.js >= 22.19.0 (current: v22.12.0)',
       stdoutExcerpt: 'engine check failed',
     });
@@ -201,6 +202,23 @@ describe('agent preflight diagnostics', () => {
     expect(message).toContain('Error: Pi requires Node.js >= 22.19.0 (current: v22.12.0)');
     expect(message).toContain('engine check failed');
     expect(message).toContain('错误码：agent-version-check-nonzero-exit');
+  });
+
+  it('keeps legacy diagnostics free of raw excerpts unless includeRawOutput opts in', () => {
+    const err = new AgentPreflightError({
+      code: 'agent-version-check-nonzero-exit',
+      agentId: 'codex',
+      agentName: 'Codex CLI',
+      command: 'codex',
+      binaryPath: '/usr/bin/codex',
+      exitCode: 1,
+      stderrExcerpt: 'legacy stderr excerpt',
+      stdoutExcerpt: 'legacy stdout excerpt',
+    });
+    const message = formatAgentPreflightError(err);
+    expect(message).not.toContain('legacy stderr excerpt');
+    expect(message).not.toContain('legacy stdout excerpt');
+    expect(message).not.toContain('原始 stderr');
   });
 });
 

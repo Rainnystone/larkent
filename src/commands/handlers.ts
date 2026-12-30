@@ -2,7 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute } from 'node:path';
 import { capabilityForProfile } from '../agent/capability';
-import { formatAgentPreflightDiagnostic, getAgentPreflightDiagnostic } from '../agent/preflight';
+import {
+  formatAgentPreflightDiagnostic,
+  getAgentPreflightDiagnostic,
+  hasExtendedDiagnosticOutput,
+} from '../agent/preflight';
 import { DEFAULT_MODEL, normalizeModelSelection, supportedModels } from '../agent/models';
 import { descriptorFor } from '../agent/registry';
 import { GROUP_MSG_SCOPE, hasGroupMsgScope } from '../bot/app-scope';
@@ -975,10 +979,14 @@ export async function handleDoctor(args: string, ctx: UserActionContext): Promis
       return;
     }
     const diagnostic = getAgentPreflightDiagnostic(err);
-    if (diagnostic) {
+    if (diagnostic && hasExtendedDiagnosticOutput(diagnostic)) {
       log.fail('command', err, { step: 'doctor.submit', code: diagnostic.code });
       reportMetric('command_fail', 1, { step: 'doctor.submit' });
-      await reply(ctx, doctorReport('failed', formatAgentPreflightDiagnostic(diagnostic)));
+      await sendDoctorReport(
+        ctx,
+        isP2p,
+        doctorReport('failed', formatAgentPreflightDiagnostic(diagnostic)),
+      );
       return;
     }
     log.fail('command', err, { step: 'doctor.submit' });
@@ -1056,6 +1064,23 @@ export async function handleDoctor(args: string, ctx: UserActionContext): Promis
     reportMetric('command_fail', 1, { step: 'doctor' });
   } finally {
     doctorInFlightProfiles.delete(profileKey);
+  }
+}
+
+async function sendDoctorReport(
+  ctx: UserActionContext,
+  isP2p: boolean,
+  report: string,
+): Promise<void> {
+  if (isP2p) {
+    await reply(ctx, report);
+    return;
+  }
+  try {
+    await ctx.channel.send(ctx.msg.senderId, { markdown: report });
+  } catch (err) {
+    log.fail('command', err, { step: 'doctor.report' });
+    reportMetric('command_fail', 1, { step: 'doctor.report' });
   }
 }
 

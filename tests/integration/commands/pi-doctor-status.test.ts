@@ -46,12 +46,35 @@ describe('Pi /doctor and /status diagnostics', () => {
     expect(output).toContain('旧上下文');
     expect(output).toContain('stderr');
   });
+
+  it('sends Pi preflight diagnostics privately to the operator in groups', async () => {
+    const adapter = new PiAdapter({ binary: join(tmpdir(), 'missing-pi-cli.mjs') });
+    const h = await createHarness(adapter, { chatMode: 'group' });
+
+    await expect(h.run('/doctor')).resolves.toBe(true);
+
+    const groupMessages = h.channel.sent.filter((message) => message.chatId === 'chat-1');
+    expect(groupMessages).toHaveLength(1);
+    expect(JSON.stringify(groupMessages[0]?.content)).toContain('已收到诊断请求');
+    expect(JSON.stringify(groupMessages)).not.toContain('agent-options-invalid');
+    expect(JSON.stringify(groupMessages)).not.toContain('agent preflight check');
+
+    const dm = h.channel.sent.find((message) => message.chatId === 'ou-admin');
+    const dmText = (dm?.content as { markdown?: string } | undefined)?.markdown ?? '';
+    expect(dmText).toContain('agent preflight check:');
+    expect(dmText).toContain('agent-options-invalid');
+    expect(dmText).toContain('"agent.options"');
+  });
 });
 
-async function createHarness(agent: AgentAdapter): Promise<{
+async function createHarness(
+  agent: AgentAdapter,
+  options: { chatMode?: 'p2p' | 'group' } = {},
+): Promise<{
   channel: FakeChannel;
   run(content: string): Promise<boolean>;
 }> {
+  const chatMode = options.chatMode ?? 'p2p';
   const tmp = await createTmpProfile('pi-doctor-status-');
   const channel = createFakeChannel();
   const sessions = new SessionStore(join(tmp.profile, 'sessions.json'));
@@ -98,9 +121,9 @@ async function createHarness(agent: AgentAdapter): Promise<{
         origin: 'slash',
         resumeCandidates,
         channel: channel as unknown as UserActionContext['channel'],
-        msg: message(content),
+        msg: message(content, chatMode),
         scope: 'chat-1',
-        chatMode: 'p2p',
+        chatMode,
         sessions,
         workspaces,
         agent,
@@ -112,11 +135,11 @@ async function createHarness(agent: AgentAdapter): Promise<{
   };
 }
 
-function message(content: string): NormalizedMessage {
+function message(content: string, chatMode: 'p2p' | 'group'): NormalizedMessage {
   return {
     messageId: `om-${content.replace(/\W+/g, '-').slice(0, 20)}`,
     chatId: 'chat-1',
-    chatType: 'p2p',
+    chatType: chatMode === 'p2p' ? 'p2p' : 'group',
     senderId: 'ou-admin',
     senderName: 'Admin',
     content,
