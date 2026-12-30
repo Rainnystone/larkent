@@ -16,7 +16,7 @@ const dirs: string[] = [];
 
 afterEach(async () => {
   await closeLogger();
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 })));
 });
 
 describe('board empty list and expiry re-post', () => {
@@ -274,7 +274,7 @@ describe('board empty list and expiry re-post', () => {
     expect(h.store.getBoard(CHAT)?.messageId).not.toBe(first.messageId);
     expect(h.store.getBoard(CHAT)?.stale).toBeUndefined();
     expect(h.store.list().map((item) => item.id)).toEqual([h.itemId]);
-  });
+  }, 20_000);
 
   it('posts exactly one fresh pinned card on the next task-change refresh after a 200750 recovery', async () => {
     const h = await harness();

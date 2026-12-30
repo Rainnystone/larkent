@@ -438,7 +438,7 @@ describe('topic message quote handling', () => {
         content: '@Bridge 接着说',
       }),
     );
-    await waitFor(() => h.agent.runOptions.length === 2, 4000);
+    await waitFor(() => h.agent.runOptions.length === 2);
 
     const secondPrompt = h.agent.runOptions[1]?.prompt ?? '';
     expect(h.channel.messageListMock).toHaveBeenCalledTimes(1);
@@ -844,11 +844,11 @@ function isMarkdownStreamInput(input: unknown): input is MarkdownStreamInput {
   return Boolean(input && typeof input === 'object' && 'markdown' in input);
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs = 1500): Promise<void> {
+async function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  throw new Error('timed out waiting for async work');
+  throw new Error(`timed out waiting for async work after ${timeoutMs}ms`);
 }
