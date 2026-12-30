@@ -381,6 +381,28 @@ describe('runBackfill', () => {
     expect(h.intake.map((msg) => msg.messageId)).toEqual(['om_1', 'om_2']);
   });
 
+  it('keeps an incomplete origin older than the scan window after a complete scan', async () => {
+    const lastLiveAt = NOW - 9 * HOUR;
+    const h = await harness({
+      lastLiveAt,
+      chats: [{ id: CHAT_A, name: 'A' }],
+      messages: { [CHAT_A]: [] },
+    });
+    // Recovery preserves outage.since before scanning a lookback-capped window.
+    h.ledger.markScanIncomplete(lastLiveAt);
+    const info = spyInfo();
+    const depsWithLookback = await deps({
+      ...h,
+      fromMs: NOW - DEFAULT_BACKFILL_PREFERENCES.lookbackMs,
+    });
+    delete depsWithLookback.since;
+    await runBackfill(depsWithLookback);
+    expect(events(info, 'backfill')).toContainEqual(
+      expect.objectContaining({ event: 'done' }),
+    );
+    expect(h.ledger.getIncompleteFrom()).toBe(lastLiveAt);
+  });
+
   it('marks the scan incomplete before listing chats so a crash keeps the window', async () => {
     let release!: () => void;
     const hold = new Promise<void>((resolve) => {
