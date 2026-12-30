@@ -6,12 +6,14 @@ import {
   type PiLaunchFs,
 } from '../../../src/agent/pi/launch.js';
 
-function fakeFs(files: Record<string, string>): PiLaunchFs {
+function fakeFs(files: Record<string, string>, nonExecutable: string[] = []): PiLaunchFs {
   const byLower = new Map(Object.entries(files).map(([key, value]) => [key.toLowerCase(), value]));
+  const nonExec = new Set(nonExecutable.map((key) => key.toLowerCase()));
   const lookup = (path: string) => byLower.get(path.toLowerCase());
   return {
     exists: (path) => lookup(path) !== undefined,
     isFile: (path) => lookup(path) !== undefined,
+    isExecutable: (path) => lookup(path) !== undefined && !nonExec.has(path.toLowerCase()),
     readFile: (path) => {
       const content = lookup(path);
       if (content === undefined) throw new Error('ENOENT: ' + path);
@@ -299,14 +301,14 @@ function goodShimFor(cli: string): string {
 }
 
 describe('resolvePiLaunch on POSIX and direct scripts', () => {
-  it('runs a .js/.mjs/.cjs path with the bridge node executable', () => {
+  it('runs a non-executable .js/.mjs/.cjs path with the bridge node executable', () => {
     for (const script of ['/opt/pi/cli.js', '/opt/pi/cli.mjs', '/opt/pi/cli.cjs']) {
       const launch = resolvePiLaunch({
         binary: script,
         platform: 'linux',
         execPath: '/usr/bin/node',
         path: posix,
-        fs: fakeFs({ [script]: '' }),
+        fs: fakeFs({ [script]: '' }, [script]),
       });
       expect(launch).toEqual({
         command: '/usr/bin/node',
@@ -332,6 +334,48 @@ describe('resolvePiLaunch on POSIX and direct scripts', () => {
       resolvedPath: '/usr/local/bin/pi',
       via: 'direct-exe',
     });
+  });
+
+  it('skips a non-executable POSIX pi earlier on PATH and uses a later working installation', () => {
+    const launch = resolvePiLaunch({
+      binary: 'pi',
+      platform: 'linux',
+      execPath: '/usr/bin/node',
+      env: { PATH: '/opt/nonexec:/usr/local/bin' },
+      path: posix,
+      fs: fakeFs({
+        '/opt/nonexec/pi': '#!/bin/sh\nexec node /opt/pi/cli.js "$@"\n',
+        '/usr/local/bin/pi': '#!/bin/sh\nexec node /opt/pi/cli.js "$@"\n',
+      }, ['/opt/nonexec/pi']),
+    });
+    expect(launch).toEqual({
+      command: '/usr/local/bin/pi',
+      argsPrefix: [],
+      resolvedPath: '/usr/local/bin/pi',
+      via: 'direct-exe',
+    });
+  });
+
+  it('reports agent-binary-not-executable when POSIX pi files exist but none is executable', () => {
+    let caught: unknown;
+    try {
+      resolvePiLaunch({
+        binary: 'pi',
+        platform: 'linux',
+        execPath: '/usr/bin/node',
+        env: { PATH: '/opt/nonexec' },
+        path: posix,
+        fs: fakeFs({ '/opt/nonexec/pi': '#!/bin/sh\nexec node /opt/pi/cli.js "$@"\n' }, ['/opt/nonexec/pi']),
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(PiLaunchError);
+    const error = caught as PiLaunchError;
+    expect(error.code).toBe('agent-binary-not-executable');
+    expect(error.message).toContain('/opt/nonexec/pi');
+    expect(error.detail).toContain('/opt/nonexec/pi');
+    expect(error.detail).toMatch(/chmod|执行权限/);
   });
 
   it('resolves a relative explicit path against cwd', () => {

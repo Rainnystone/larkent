@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 
 export type PiLaunchErrorCode =
   | 'agent-binary-not-found'
+  | 'agent-binary-not-executable'
   | 'agent-binary-launcher-unsupported';
 
 export class PiLaunchError extends Error {
@@ -20,6 +21,7 @@ export class PiLaunchError extends Error {
 export interface PiLaunchFs {
   exists(path: string): boolean;
   isFile(path: string): boolean;
+  isExecutable(path: string): boolean;
   readFile(path: string): string;
 }
 
@@ -69,6 +71,14 @@ const defaultFs: PiLaunchFs = {
       return false;
     }
   },
+  isExecutable: (path) => {
+    try {
+      accessSync(path, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  },
   readFile: (path) => readFileSync(path, 'utf8'),
 };
 
@@ -114,7 +124,22 @@ export function resolvePiLaunch(input: PiLaunchInput = {}): PiLaunch {
       failures.push({ candidate, reason: '未能从 shim 文本解析出 .js/.mjs/.cjs 入口' });
       continue;
     }
+    if (!fs.isExecutable(candidate)) {
+      failures.push({ candidate, reason: '文件存在但缺少执行权限（不可执行）' });
+      continue;
+    }
     return directExe(candidate);
+  }
+
+  if (platform !== 'win32' && failures.length > 0) {
+    const detail = failures
+      .map((failure) => failure.candidate + '（' + failure.reason + '）')
+      .join('; ') + '。请检查文件执行权限（例如 chmod +x），或配置可执行的 agent.binaryPath。';
+    throw new PiLaunchError(
+      'agent-binary-not-executable',
+      'pi executable is not executable: ' + (failures[0]?.candidate ?? existing[0] ?? requested),
+      detail,
+    );
   }
 
   const detail = failures
