@@ -230,7 +230,7 @@ The automated catalog, real-client IM and subprocess checks cover synthetic pure
 | Antigravity | Covered; existing full-access mapping retained | Fresh fires; human continuation resumes fire conversation | Operator-pending |
 | Devin | Covered via native ACP-shaped control peer; current permissions reapplied after load | Fresh fires; human continuation resumes fire session | macOS local new/resume, tools, sandbox and stop smoke passed (3000.11.92, swe-2-high); real Feishu acceptance pending |
 | MiniMax Code | Covered; full-access argv and `--session` resume retained | Fresh fires; human continuation resumes fire session | Operator-pending; tool-free local probes only (mcode 0.8.3) |
-| Pi | Covered; tool-whitelist access argv and `--session-id` resume retained | Fresh fires; human continuation resumes fire session | Operator-pending; tool-free local probes only (Pi 1.12.0) |
+| Pi | Covered; tool-whitelist access argv and `--session-id` resume retained | Fresh fires; human continuation resumes fire session | Local tool-free new/resume smoke passed (1.12.0, deepseek/deepseek-flash, thinking max); tool loops and real Feishu acceptance pending |
 
 These are adapter/control-process checks. A synthetic native-config sentinel staying unchanged does not establish native plugin loading, trust enforcement or a model tool loop. Scheduled fires intentionally start fresh; a human follow-up to their result is an IM run with current facts and a new credential, even when it resumes that session.
 
