@@ -903,6 +903,16 @@ exports[`D03b existing fixture baseline > stderr/network/eai-again.txt -> minima
 ]
 `;
 
+exports[`D03b existing fixture baseline > stderr/network/eai-again.txt -> pi fail 1`] = `
+[
+  {
+    "message": "Error: getaddrinfo EAI_AGAIN api2.cursor.sh",
+    "terminationReason": "failed",
+    "type": "error",
+  },
+]
+`;
+
 exports[`D03b existing fixture baseline > stderr/network/econnreset.txt -> antigravity fail 1`] = `
 [
   {
@@ -974,6 +984,16 @@ exports[`D03b existing fixture baseline > stderr/network/econnreset.txt -> kimi 
 `;
 
 exports[`D03b existing fixture baseline > stderr/network/econnreset.txt -> minimax-code fail 1`] = `
+[
+  {
+    "message": "Error: read ECONNRESET",
+    "terminationReason": "failed",
+    "type": "error",
+  },
+]
+`;
+
+exports[`D03b existing fixture baseline > stderr/network/econnreset.txt -> pi fail 1`] = `
 [
   {
     "message": "Error: read ECONNRESET",
@@ -1063,6 +1083,16 @@ exports[`D03b existing fixture baseline > stderr/network/enotfound.txt -> minima
 ]
 `;
 
+exports[`D03b existing fixture baseline > stderr/network/enotfound.txt -> pi fail 1`] = `
+[
+  {
+    "message": "Error: getaddrinfo ENOTFOUND api2.cursor.sh",
+    "terminationReason": "failed",
+    "type": "error",
+  },
+]
+`;
+
 exports[`D03b existing fixture baseline > stderr/network/eproto.txt -> antigravity fail 1`] = `
 [
   {
@@ -1143,6 +1173,16 @@ exports[`D03b existing fixture baseline > stderr/network/eproto.txt -> minimax-c
 ]
 `;
 
+exports[`D03b existing fixture baseline > stderr/network/eproto.txt -> pi fail 1`] = `
+[
+  {
+    "message": "Error: write EPROTO 140012345678912:error:0A00010B:SSL routines:ssl3_get_record:wrong version number",
+    "terminationReason": "failed",
+    "type": "error",
+  },
+]
+`;
+
 exports[`D03b existing fixture baseline > stderr/network/socket-tls-disconnect.txt -> antigravity fail 1`] = `
 [
   {
@@ -1214,6 +1254,16 @@ exports[`D03b existing fixture baseline > stderr/network/socket-tls-disconnect.t
 `;
 
 exports[`D03b existing fixture baseline > stderr/network/socket-tls-disconnect.txt -> minimax-code fail 1`] = `
+[
+  {
+    "message": "Error: Client network socket disconnected before secure TLS connection was established",
+    "terminationReason": "failed",
+    "type": "error",
+  },
+]
+`;
+
+exports[`D03b existing fixture baseline > stderr/network/socket-tls-disconnect.txt -> pi fail 1`] = `
 [
   {
     "message": "Error: Client network socket disconnected before secure TLS connection was established",
@@ -12436,6 +12486,2656 @@ tw",
 ]
 `;
 
+exports[`D03b real capture baseline > pi/answer-only.jsonl 1`] = `
+[
+  {
+    "cwd": "<CWD>",
+    "resumeHandle": "<ID_1>",
+    "type": "system",
+  },
+  {
+    "delta": "The",
+    "type": "thinking",
+  },
+  {
+    "delta": " user",
+    "type": "thinking",
+  },
+  {
+    "delta": " is",
+    "type": "thinking",
+  },
+  {
+    "delta": " asking",
+    "type": "thinking",
+  },
+  {
+    "delta": " me",
+    "type": "thinking",
+  },
+  {
+    "delta": " to",
+    "type": "thinking",
+  },
+  {
+    "delta": " reply",
+    "type": "thinking",
+  },
+  {
+    "delta": " with",
+    "type": "thinking",
+  },
+  {
+    "delta": " exactly",
+    "type": "thinking",
+  },
+  {
+    "delta": ":",
+    "type": "thinking",
+  },
+  {
+    "delta": " TRAN",
+    "type": "thinking",
+  },
+  {
+    "delta": "SCRIPT",
+    "type": "thinking",
+  },
+  {
+    "delta": "-",
+    "type": "thinking",
+  },
+  {
+    "delta": "OK",
+    "type": "thinking",
+  },
+  {
+    "delta": ".",
+    "type": "thinking",
+  },
+  {
+    "delta": " This",
+    "type": "thinking",
+  },
+  {
+    "delta": " seems",
+    "type": "thinking",
+  },
+  {
+    "delta": " like",
+    "type": "thinking",
+  },
+  {
+    "delta": " a",
+    "type": "thinking",
+  },
+  {
+    "delta": " test",
+    "type": "thinking",
+  },
+  {
+    "delta": " of",
+    "type": "thinking",
+  },
+  {
+    "delta": " the",
+    "type": "thinking",
+  },
+  {
+    "delta": " bridge",
+    "type": "thinking",
+  },
+  {
+    "delta": " transcript",
+    "type": "thinking",
+  },
+  {
+    "delta": ".",
+    "type": "thinking",
+  },
+  {
+    "delta": " Wait",
+    "type": "thinking",
+  },
+  {
+    "delta": ",",
+    "type": "thinking",
+  },
+  {
+    "delta": " but",
+    "type": "thinking",
+  },
+  {
+    "delta": " the",
+    "type": "thinking",
+  },
+  {
+    "delta": " instructions",
+    "type": "thinking",
+  },
+  {
+    "delta": " say",
+    "type": "thinking",
+  },
+  {
+    "delta": " reply",
+    "type": "thinking",
+  },
+  {
+    "delta": " exactly",
+    "type": "thinking",
+  },
+  {
+    "delta": ".",
+    "type": "thinking",
+  },
+  {
+    "delta": " Let",
+    "type": "thinking",
+  },
+  {
+    "delta": " me",
+    "type": "thinking",
+  },
+  {
+    "delta": " check",
+    "type": "thinking",
+  },
+  {
+    "delta": " the",
+    "type": "thinking",
+  },
+  {
+    "delta": " context",
+    "type": "thinking",
+  },
+  {
+    "delta": " —",
+    "type": "thinking",
+  },
+  {
+    "delta": " is",
+    "type": "thinking",
+  },
+  {
+    "delta": " there",
+    "type": "thinking",
+  },
+  {
+    "delta": " something",
+    "type": "thinking",
+  },
+  {
+    "delta": " in",
+    "type": "thinking",
+  },
+  {
+    "delta": " the",
+    "type": "thinking",
+  },
+  {
+    "delta": " environment",
+    "type": "thinking",
+  },
+  {
+    "delta": " (",
+    "type": "thinking",
+  },
+  {
+    "delta": "a",
+    "type": "thinking",
+  },
+  {
+    "delta": " file",
+    "type": "thinking",
+  },
+  {
+    "delta": ")",
+    "type": "thinking",
+  },
+  {
+    "delta": " I",
+    "type": "thinking",
+  },
+  {
+    "delta": " need",
+    "type": "thinking",
+  },
+  {
+    "delta": " to",
+    "type": "thinking",
+  },
+  {
+    "delta": " verify",
+    "type": "thinking",
+  },
+  {
+    "delta": "?",
+    "type": "thinking",
+  },
+  {
+    "delta": " The",
+    "type": "thinking",
+  },
+  {
+    "delta": " message",
+    "type": "thinking",
+  },
+  {
+    "delta": " just",
+    "type": "thinking",
+  },
+  {
+    "delta": " says",
+    "type": "thinking",
+  },
+  {
+    "delta": " "",
+    "type": "thinking",
+  },
+  {
+    "delta": "Reply",
+    "type": "thinking",
+  },
+  {
+    "delta": " with",
+    "type": "thinking",
+  },
+  {
+    "delta": " exactly",
+    "type": "thinking",
+  },
+  {
+    "delta": ":",
+    "type": "thinking",
+  },
+  {
+    "delta": " TRAN",
+    "type": "thinking",
+  },
+  {
+    "delta": "SCRIPT",
+    "type": "thinking",
+  },
+  {
+    "delta": "-",
+    "type": "thinking",
+  },
+  {
+    "delta": "OK",
+    "type": "thinking",
+  },
+  {
+    "delta": "".",
+    "type": "thinking",
+  },
+  {
+    "delta": " Let",
+    "type": "thinking",
+  },
+  {
+    "delta": " me",
+    "type": "thinking",
+  },
+  {
+    "delta": " just",
+    "type": "thinking",
+  },
+  {
+    "delta": " comply",
+    "type": "thinking",
+  },
+  {
+    "delta": ".
+
+",
+    "type": "thinking",
+  },
+  {
+    "delta": "Actually",
+    "type": "thinking",
+  },
+  {
+    "delta": ",",
+    "type": "thinking",
+  },
+  {
+    "delta": " let",
+    "type": "thinking",
+  },
+  {
+    "delta": " me",
+    "type": "thinking",
+  },
+  {
+    "delta": " consider",
+    "type": "thinking",
+  },
+  {
+    "delta": ":",
+    "type": "thinking",
+  },
+  {
+    "delta": " maybe",
+    "type": "thinking",
+  },
+  {
+    "delta": " this",
+    "type": "thinking",
+  },
+  {
+    "delta": " is",
+    "type": "thinking",
+  },
+  {
+    "delta": " a",
+    "type": "thinking",
+  },
+  {
+    "delta": " test",
+    "type": "thinking",
+  },
+  {
+    "delta": " to",
+    "type": "thinking",
+  },
+  {
+    "delta": " see",
+    "type": "thinking",
+  },
+  {
+    "delta": " if",
+    "type": "thinking",
+  },
+  {
+    "delta": " I",
+    "type": "thinking",
+  },
+  {
+    "delta": " follow",
+    "type": "thinking",
+  },
+  {
+    "delta": " instructions",
+    "type": "thinking",
+  },
+  {
+    "delta": ".",
+    "type": "thinking",
+  },
+  {
+    "delta": " The",
+    "type": "thinking",
+  },
+  {
+    "delta": " answer",
+    "type": "thinking",
+  },
+  {
+    "delta": " should",
+    "type": "thinking",
+  },
+  {
+    "delta": " be",
+    "type": "thinking",
+  },
+  {
+    "delta": " exactly",
+    "type": "thinking",
+  },
+  {
+    "delta": " "",
+    "type": "thinking",
+  },
+  {
+    "delta": "TRAN",
+    "type": "thinking",
+  },
+  {
+    "delta": "SCRIPT",
+    "type": "thinking",
+  },
+  {
+    "delta": "-",
+    "type": "thinking",
+  },
+  {
+    "delta": "OK",
+    "type": "thinking",
+  },
+  {
+    "delta": "".",
+    "type": "thinking",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "model": "deepseek/deepseek-flash",
+    "type": "system",
+  },
+  {
+    "cachedInputTokens": 0,
+    "costUsd": 0.0021813,
+    "inputTokens": 6839,
+    "outputTokens": 108,
+    "reasoningOutputTokens": 103,
+    "type": "usage",
+  },
+  {
+    "content": "TRANSCRIPT-OK",
+    "type": "final_text",
+  },
+  {
+    "resumeHandle": "<ID_1>",
+    "terminationReason": "normal",
+    "type": "done",
+  },
+]
+`;
+
+exports[`D03b real capture baseline > pi/error-unknown-model.jsonl 1`] = `
+[
+  {
+    "cwd": "<CWD>",
+    "resumeHandle": "<ID_1>",
+    "type": "system",
+  },
+  {
+    "model": "deepseek/lark-nonexistent-model-0",
+    "type": "system",
+  },
+  {
+    "cachedInputTokens": 0,
+    "costUsd": 0,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "type": "usage",
+  },
+  {
+    "message": "400: {"message":"The supported API model names are deepseek-flash, deepseek-v4-pro, but you passed lark-nonexistent-model-0. (request_id: <UUID_5>)","type":"invalid_request_error","param":null,"code":"invalid_request_error"}",
+    "terminationReason": "failed",
+    "type": "error",
+  },
+]
+`;
+
+exports[`D03b real capture baseline > pi/stop-mid-answer.jsonl 1`] = `
+[
+  {
+    "cwd": "<CWD>",
+    "resumeHandle": "<ID_1>",
+    "type": "system",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "delta": "one
+two
+three
+four
+five
+six
+seven
+eight
+nine
+ten
+eleven
+twelve
+thirteen
+fourteen
+fifteen
+sixteen
+seventeen
+eighteen
+nineteen
+twenty
+twenty-one
+twenty-two
+twenty-three
+twenty-four
+twenty-five
+twenty-six
+twenty-seven
+twenty-eight
+twenty-nine
+thirty
+thirty-one
+thirty-two
+thirty-three
+thirty-four
+thirty-five
+thirty-six
+thirty-seven
+thirty-eight
+thirty-nine
+forty
+forty-one
+forty-two
+forty-three
+forty-four
+forty-five
+forty-six
+forty-seven
+forty-eight
+forty-nine
+fifty
+fifty-one
+fifty-two
+fifty-three
+fifty-four
+fifty-five
+fifty-six
+fifty-seven
+fifty-eight
+fifty-nine
+sixty
+sixty-one
+sixty-two
+sixty-three
+sixty-four
+sixty-five
+sixty-six
+sixty-seven
+sixty-eight
+sixty-nine
+seventy
+seventy-one
+seventy-two
+seventy-three
+seventy-four
+seventy-five
+seventy-six
+seventy-seven
+seventy-eight
+seventy-nine
+eighty
+eighty-one
+eighty-two
+eighty-three
+eighty-four
+eighty-five
+eighty-six
+eighty-seven
+eighty-eight
+eighty-nine
+ninety
+ninety-one
+ninety-two
+ninety-three
+ninety-four
+ninety-five
+ninety-six
+ninety-seven
+ninety-eight
+ninety-nine
+one hundred
+one hundred one
+one hundred two
+one hundred three
+one hundred four
+one hundred five
+one hundred six
+one hundred seven
+one hundred eight
+one hundred nine
+one hundred ten
+one hundred eleven
+one hundred twelve
+one hundred thirteen
+one hundred fourteen
+one hundred fifteen
+one hundred sixteen
+one hundred seventeen
+one hundred eighteen
+one hundred nineteen
+one hundred twenty
+one hundred twenty-one
+one hundred twenty-two
+one hundred twenty-three
+one hundred twenty-four
+one hundred twenty-five
+one hundred twenty-six
+one hundred twenty-seven
+one hundred twenty-eight
+one hundred twenty-nine
+one hundred thirty
+one hundred thirty-one
+one hundred thirty-two
+one hundred thirty-three
+one hundred thirty-four
+one hundred thirty-five
+one hundred thirty-six",
+    "heldBack": true,
+    "type": "text",
+  },
+  {
+    "resumeHandle": "<ID_1>",
+    "terminationReason": "interrupted",
+    "type": "done",
+  },
+]
+`;
+
 exports[`D03b synthetic boundary baseline (not CLI captures) > antigravity 'empty answer' 1`] = `
 [
   {
@@ -13486,6 +16186,152 @@ exports[`D03b synthetic boundary baseline (not CLI captures) > minimax-code 'too
   {
     "terminationReason": "normal",
     "type": "done",
+  },
+]
+`;
+
+exports[`D03b synthetic boundary baseline (not CLI captures) > pi 'empty answer' 1`] = `
+[
+  {
+    "message": "pi finished without an assistant message",
+    "terminationReason": "failed",
+    "type": "error",
+  },
+]
+`;
+
+exports[`D03b synthetic boundary baseline (not CLI captures) > pi 'error after text' 1`] = `
+[
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "delta": "Narration.
+
+",
+    "type": "text",
+  },
+  {
+    "message": "synthetic connection lost",
+    "terminationReason": "failed",
+    "type": "error",
+  },
+]
+`;
+
+exports[`D03b synthetic boundary baseline (not CLI captures) > pi 'interrupted after text' 1`] = `
+[
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "delta": "Narration.",
+    "heldBack": true,
+    "type": "text",
+  },
+  {
+    "terminationReason": "interrupted",
+    "type": "done",
+  },
+]
+`;
+
+exports[`D03b synthetic boundary baseline (not CLI captures) > pi 'late text and repeated terminal' 1`] = `
+[
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "delta": "Narration.
+
+",
+    "type": "text",
+  },
+  {
+    "message": "pi finished without an assistant message",
+    "terminationReason": "failed",
+    "type": "error",
+  },
+]
+`;
+
+exports[`D03b synthetic boundary baseline (not CLI captures) > pi 'narration only before EOF' 1`] = `
+[
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "delta": "Narration.
+
+",
+    "type": "text",
+  },
+  {
+    "message": "pi stream ended before an agent_settled event",
+    "terminationReason": "failed",
+    "type": "error",
+  },
+]
+`;
+
+exports[`D03b synthetic boundary baseline (not CLI captures) > pi 'repeated message' 1`] = `
+[
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "delta": "Narration.Narration.
+
+",
+    "type": "text",
+  },
+  {
+    "message": "pi finished without an assistant message",
+    "terminationReason": "failed",
+    "type": "error",
+  },
+]
+`;
+
+exports[`D03b synthetic boundary baseline (not CLI captures) > pi 'tool without result' 1`] = `
+[
+  {
+    "progress": true,
+    "type": "liveness",
+  },
+  {
+    "delta": "Narration.
+
+",
+    "type": "text",
+  },
+  {
+    "id": "tool-1",
+    "input": {
+      "path": "README.md",
+    },
+    "name": "Read",
+    "type": "tool_use",
+  },
+  {
+    "id": "tool-1",
+    "isError": true,
+    "output": "Tool did not complete before the run ended.",
+    "type": "tool_result",
+  },
+  {
+    "message": "pi finished without an assistant message",
+    "terminationReason": "failed",
+    "type": "error",
   },
 ]
 `;

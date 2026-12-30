@@ -5,7 +5,7 @@
  *   pnpm exec tsx tests/helpers/capture-transcripts.ts <kind> <scenario> [outDir]
  *   pnpm exec tsx tests/helpers/capture-transcripts.ts --all [outDir]
  *
- * kind: claude | codex | kimi | grok | cursor | antigravity | devin | minimax-code
+ * kind: claude | codex | kimi | grok | cursor | antigravity | devin | minimax-code | pi
  * scenario: answer-only | narration-tool-answer | two-tools | long-tool |
  *           stop-mid-answer | error-unknown-model
  *
@@ -27,7 +27,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir, homedir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { spawnProcess, agentSpawnEnv } from '../../src/platform/spawn';
 import { signalProcessTree } from '../../src/platform/process-tree';
 import { buildLarkChannelEnv } from '../../src/agent/lark-channel-env';
@@ -40,6 +40,9 @@ import { buildGrokArgs } from '../../src/agent/grok/argv';
 import { buildCursorArgs } from '../../src/agent/cursor/argv';
 import { buildAntigravityArgs } from '../../src/agent/antigravity/argv';
 import { buildMinimaxCodeArgs } from '../../src/agent/minimax-code/argv';
+import { buildPiArgs } from '../../src/agent/pi/argv';
+import { resolvePiLaunch, type PiLaunch } from '../../src/agent/pi/launch';
+import { PiJsonlTranslator } from '../../src/agent/pi/jsonl';
 import { wrapParsedTranslator, type JsonlTranslator } from '../../src/agent/runner/jsonl-cli-runner';
 import { ClaudeStreamTranslator } from '../../src/agent/claude/stream-json';
 import { CodexJsonlTranslator } from '../../src/agent/codex/jsonl';
@@ -52,10 +55,10 @@ import { DevinAdapter } from '../../src/agent/devin/adapter';
 import { DevinTranscriptTranslator } from '../../src/agent/devin/transcript';
 import type { AgentEvent } from '../../src/agent/types';
 
-type Kind = 'claude' | 'codex' | 'kimi' | 'grok' | 'cursor' | 'antigravity' | 'devin' | 'minimax-code';
+type Kind = 'claude' | 'codex' | 'kimi' | 'grok' | 'cursor' | 'antigravity' | 'devin' | 'minimax-code' | 'pi';
 type Scenario = 'answer-only' | 'narration-tool-answer' | 'two-tools' | 'long-tool' | 'stop-mid-answer' | 'error-unknown-model';
 
-const KINDS: Kind[] = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code'];
+const KINDS: Kind[] = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code', 'pi'];
 const SCENARIOS: Scenario[] = ['answer-only', 'narration-tool-answer', 'two-tools', 'long-tool', 'stop-mid-answer', 'error-unknown-model'];
 const BAD_MODEL = 'lark-nonexistent-model-0';
 const STOP_GRACE_MS = 5000;
@@ -63,7 +66,7 @@ const FIRST_TEXT_STOP_DELAY_MS = 800;
 
 const BINARY: Record<Kind, string> = {
   claude: 'claude', codex: 'codex', kimi: 'kimi', grok: 'grok',
-  cursor: 'cursor-agent', antigravity: 'agy', devin: 'devin', 'minimax-code': 'mcode',
+  cursor: 'cursor-agent', antigravity: 'agy', devin: 'devin', 'minimax-code': 'mcode', pi: 'pi',
 };
 
 const PROMPTS: Record<Scenario, string> = {
@@ -86,7 +89,7 @@ const TIMEOUT_MS: Record<Scenario, number> = {
   'error-unknown-model': 90_000,
 };
 
-interface Spec { argv: string[]; stdin?: string; env: NodeJS.ProcessEnv; cleanup?: () => void; command: string }
+interface Spec { argv: string[]; stdin?: string; env: NodeJS.ProcessEnv; cleanup?: () => void; command: string; launch?: PiLaunch }
 
 /** Render argv for the header with prompts, secret-ish values and temp paths masked. */
 function maskCommand(binary: string, argv: string[], replacements: [string, string][]): string {
@@ -101,7 +104,7 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return agentSpawnEnv(process.env, { ...buildLarkChannelEnv(), ...extra });
 }
 
-function buildSpec(kind: Exclude<Kind, 'devin'>, cwd: string, prompt: string, model?: string): Spec {
+function buildSpec(kind: Exclude<Kind, 'devin'>, cwd: string, prompt: string, model?: string, scenario?: Scenario): Spec {
   const b = BINARY[kind];
   switch (kind) {
     case 'claude': {
@@ -152,6 +155,29 @@ function buildSpec(kind: Exclude<Kind, 'devin'>, cwd: string, prompt: string, mo
         command: maskCommand(b, argv, [[cwd, '<CWD>'], [systemPrompt, '<SYSTEM_PROMPT>']]),
       };
     }
+    case 'pi': {
+      const dir = mkdtempSync(join(tmpdir(), 'lark-pi-cap-'));
+      const systemPromptFile = join(dir, 'append-system-prompt.md');
+      writeFileSync(systemPromptFile, buildBridgeSystemPrompt(undefined, 'default'), 'utf8');
+      const resolvedModel = model
+        ? (model.includes('/') ? model : 'deepseek/' + model)
+        : 'deepseek/deepseek-flash';
+      const argv = buildPiArgs({
+        model: resolvedModel,
+        thinking: scenario === 'stop-mid-answer' ? 'off' : 'max',
+        systemPromptFile,
+        access: 'read-only',
+      });
+      const launch = resolvePiLaunch({ binary: b });
+      return {
+        argv,
+        stdin: prompt,
+        env: baseEnv(),
+        cleanup: () => rmSync(dir, { recursive: true, force: true }),
+        command: maskCommand(b, argv, [[dir, '<TMP>'], [resolvedModel, '<MODEL>']]),
+        launch,
+      };
+    }
   }
 }
 
@@ -164,14 +190,24 @@ function newTranslator(kind: Exclude<Kind, 'devin'>): JsonlTranslator {
     case 'cursor': return wrapParsedTranslator(new CursorJsonlTranslator(), 'cursor');
     case 'antigravity': return wrapParsedTranslator(new AntigravityJsonlTranslator(), 'agy');
     case 'minimax-code': return wrapParsedTranslator(new MinimaxCodeJsonlTranslator(), 'mcode');
+    case 'pi': return wrapParsedTranslator(new PiJsonlTranslator(), 'pi');
   }
 }
 
 type Rec = Record<string, unknown>;
 
+function isPiTextDelta(line: string): boolean {
+  try {
+    const raw = JSON.parse(line) as { type?: unknown; assistantMessageEvent?: { type?: unknown } };
+    return raw.type === 'message_update' && raw.assistantMessageEvent?.type === 'text_delta';
+  } catch {
+    return false;
+  }
+}
+
 async function captureJsonl(kind: Exclude<Kind, 'devin'>, scenario: Scenario, cwd: string): Promise<{ records: Rec[]; command: string }> {
   const model = scenario === 'error-unknown-model' ? BAD_MODEL : undefined;
-  const spec = buildSpec(kind, cwd, PROMPTS[scenario], model);
+  const spec = buildSpec(kind, cwd, PROMPTS[scenario], model, scenario);
   const records: Rec[] = [];
   const timeoutMs = TIMEOUT_MS[scenario] * (KIND_TIMEOUT_FACTOR[kind] ?? 1);
   const t0 = Date.now();
@@ -180,7 +216,9 @@ async function captureJsonl(kind: Exclude<Kind, 'devin'>, scenario: Scenario, cw
 
   const translator = newTranslator(kind);
   const events: AgentEvent[] = [];
-  const child = spawnProcess(BINARY[kind], spec.argv, { cwd, env: spec.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  const spawnCommand = spec.launch?.command ?? BINARY[kind];
+  const spawnArgv = [...(spec.launch?.argsPrefix ?? []), ...spec.argv];
+  const child = spawnProcess(spawnCommand, spawnArgv, { cwd, env: spec.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
   if (!child.stdin || !child.stdout || !child.stderr) throw new Error('piped stdio required');
   const childStdin = child.stdin, childStdout = child.stdout, childStderr = child.stderr;
   note(`spawned pid=${child.pid ?? 'null'}`);
@@ -195,6 +233,7 @@ async function captureJsonl(kind: Exclude<Kind, 'devin'>, scenario: Scenario, cw
 
   const stopWanted = scenario === 'stop-mid-answer';
   let stopSent = false;
+  let stopScheduled = false;
   const sendStop = () => {
     if (stopSent || exited) return;
     stopSent = true;
@@ -225,9 +264,15 @@ async function captureJsonl(kind: Exclude<Kind, 'devin'>, scenario: Scenario, cw
         nl = buf.indexOf('\n');
         if (!line) continue;
         records.push({ t: t(), line });
+        if (stopWanted && kind === 'pi' && !stopScheduled && isPiTextDelta(line)) {
+          stopScheduled = true;
+          note('first pi text_delta event');
+          setTimeout(sendStop, FIRST_TEXT_STOP_DELAY_MS);
+        }
         for (const event of translator.translate(line)) {
           events.push(event);
-          if (stopWanted && !stopSent && (event.type === 'text' || event.type === 'final_text' || event.type === 'thinking')) {
+          if (stopWanted && !stopScheduled && (event.type === 'text' || event.type === 'final_text' || (event.type === 'thinking' && kind !== 'pi'))) {
+            stopScheduled = true;
             note(`first ${event.type} event`);
             setTimeout(sendStop, FIRST_TEXT_STOP_DELAY_MS);
           }
@@ -426,7 +471,13 @@ function makeSanitizer(kind: Kind, cwd: string) {
 /* ---------- driver ---------- */
 
 function cliVersion(kind: Kind): string {
-  try { return execSync(`${BINARY[kind]} --version`, { encoding: 'utf8', timeout: 15_000 }).trim().split('\n')[0] ?? ''; }
+  try {
+    if (kind === 'pi') {
+      const launch = resolvePiLaunch({ binary: BINARY.pi });
+      return execFileSync(launch.command, [...launch.argsPrefix, '--version'], { encoding: 'utf8', timeout: 15_000 }).trim().split('\n')[0] ?? '';
+    }
+    return execSync(`${BINARY[kind]} --version`, { encoding: 'utf8', timeout: 15_000 }).trim().split('\n')[0] ?? '';
+  }
   catch { return 'unknown'; }
 }
 
