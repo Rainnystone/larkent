@@ -42,6 +42,11 @@ export interface AgentMetadata<K extends string = string, S extends string = str
     readonly flag: string;
     readonly label: 'session' | 'thread';
     /**
+     * Optional operator-facing caveat shown in /status (e.g. a resume flag
+     * that creates a fresh session when the old handle is missing in the cwd).
+     */
+    readonly note?: string;
+    /**
      * The CLI refuses to resume a session that was created under a different
      * run policy, so only a policy-fingerprinted catalog entry may resume it —
      * never the fingerprint-blind legacy session store.

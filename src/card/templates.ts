@@ -92,6 +92,8 @@ export interface StatusInfo {
   sessionId?: string;
   emptySessionText?: string;
   sessionStale: boolean;
+  /** Operator-facing resume caveat from metadata (e.g. Pi --session-id cwd semantics). */
+  sessionNote?: string;
   agentName: string;
   runtimeAccess: {
     label: string;
@@ -186,6 +188,7 @@ export function statusCard(info: StatusInfo): object {
     `🧩 **profile**: ${escapeMd(info.profileName)}`,
     `📁 **cwd**: ${cwdLine}`,
     `🔗 **session**: ${sessionLine}`,
+    ...(info.sessionNote ? [`ℹ️ **会话说明**: ${escapeMd(info.sessionNote)}`] : []),
     `🤖 **agent**: ${escapeMd(info.agentName)}`,
     `🛡 **${escapeMd(access.label)}**: ${escapeMd(access.value)}`,
     ...(info.larkCliStatus ? [`🔐 **lark-cli**: ${formatLarkCliStatus(info.larkCliStatus)}`] : []),

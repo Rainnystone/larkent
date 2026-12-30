@@ -15,3 +15,4 @@ export { DevinAdapter } from './devin/adapter';
 export { GrokAdapter } from './grok/adapter';
 export { KimiAdapter } from './kimi/adapter';
 export { MinimaxCodeAdapter } from './minimax-code/adapter';
+export { PiAdapter } from './pi/adapter';

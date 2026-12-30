@@ -6,6 +6,7 @@ import { devinDescriptor } from './devin/descriptor';
 import { grokDescriptor } from './grok/descriptor';
 import { kimiDescriptor } from './kimi/descriptor';
 import { minimaxCodeDescriptor } from './minimax-code/descriptor';
+import { piDescriptor } from './pi/descriptor';
 
 export const registeredAgentDescriptors = [
   claudeDescriptor,
@@ -16,6 +17,7 @@ export const registeredAgentDescriptors = [
   antigravityDescriptor,
   devinDescriptor,
   minimaxCodeDescriptor,
+  piDescriptor,
 ] as const;
 
 export type AgentDescriptor = (typeof registeredAgentDescriptors)[number];

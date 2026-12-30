@@ -8,6 +8,7 @@ import {
   grokCapability,
   kimiCapability,
   minimaxCodeCapability,
+  piCapability,
 } from '../../../src/agent/capability';
 import { createDefaultProfileConfig } from '../../../src/config/profile-schema';
 
@@ -216,6 +217,44 @@ describe('agent capability contract', () => {
     expect(capabilityForProfile(profile).agentId).toBe('minimax-code');
   });
 
+  it('defines Pi capability with session-id resume and append-system-prompt injection', () => {
+    const capability = piCapability();
+
+    expect(capability).toMatchObject({
+      agentId: 'pi',
+      sessionKind: 'pi-session',
+      promptInjection: 'append-system-prompt',
+      supportsNativeHistory: false,
+      systemPrompt: BRIDGE_SYSTEM_PROMPT,
+      callback: {
+        marker: '__bridge_cb',
+        legacyMarkers: [],
+      },
+      permissions: {
+        maxAccess: 'full',
+      },
+    });
+  });
+
+  it('uses Pi profile max access as the static capability ceiling', () => {
+    const profile = createDefaultProfileConfig({
+      agentKind: 'pi',
+      accounts: {
+        app: {
+          id: 'cli_test',
+          secret: '${APP_SECRET}',
+          tenant: 'feishu',
+        },
+      },
+      permissions: {
+        defaultAccess: 'workspace',
+        maxAccess: 'workspace',
+      },
+    });
+
+    expect(piCapability(profile).permissions.maxAccess).toBe('workspace');
+    expect(capabilityForProfile(profile).agentId).toBe('pi');
+  });
   it('uses Cursor profile max access as the static capability ceiling', () => {
     const profile = createDefaultProfileConfig({
       agentKind: 'cursor',
