@@ -98,7 +98,7 @@ describe('PiAdapter preflight diagnostics', () => {
     expect(() => adapter.run({ runId: 'r1', prompt: 'hi', cwd: '/tmp' })).toThrow();
   });
 
-  it('rejects a run-level model instead of silently ignoring preferences.model', async () => {
+  it('rejects a run-level model with a run-scoped diagnostic', async () => {
     const adapter = new PiAdapter({ binary: missingBinary(), agentOptions: VALID_OPTIONS });
     await expect(adapter.prepareRun({
       runId: 'r1',
@@ -109,8 +109,8 @@ describe('PiAdapter preflight diagnostics', () => {
       code: 'agent-options-invalid',
       diagnostic: {
         code: 'agent-options-invalid',
-        field: 'preferences.model',
-        expected: 'default',
+        field: 'model',
+        expected: 'unset',
         actual: 'deepseek/deepseek-flash',
       },
     });

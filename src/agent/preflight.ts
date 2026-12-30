@@ -297,7 +297,7 @@ function formatDiagnosticBody(
       return [
         `✗ 本地 ${diagnostic.agentName} 的启动器无法解析，已拒绝回退到 shell shim。`,
         '',
-        '请在 profile 的 agent.binaryPath 中填写 Pi 的 dist/bundle/cli.js 绝对路径。',
+        '请根据下方详情修复启动器，或在 profile 的 agent.binaryPath 中配置可直接执行的完整路径。',
         `错误码：${diagnostic.code}`,
       ].join('\n');
   }

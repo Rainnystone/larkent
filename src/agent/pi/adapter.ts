@@ -24,21 +24,18 @@ import { buildPiArgs } from './argv';
 import { PiJsonlTranslator } from './jsonl';
 import { PiLaunchError, resolvePiLaunch, type PiLaunch } from './launch';
 import {
+  hasRequiredPiOptions,
   PI_OPTIONS_PASTE_HINT,
   parsePiAgentOptions,
   preferencesModelIssue,
   requiredPiOptionsDiagnosticFields,
+  runModelIssue,
   type PiRequiredOptionIssue,
-  type PiRunOptions,
+  type ValidatedPiRunOptions,
 } from './options';
 
 const PI_AGENT_ID = 'pi';
 const PI_DISPLAY_NAME = 'Pi';
-
-type ValidatedPiRunOptions = PiRunOptions & {
-  model: string;
-  thinking: NonNullable<PiRunOptions['thinking']>;
-};
 
 type PiOptionsValidation =
   | { ok: true; options: ValidatedPiRunOptions }
@@ -83,22 +80,9 @@ export class PiAdapter implements AgentAdapter {
   async checkAvailability(): Promise<AgentAvailability> {
     const validation = this.validateOptions(this.profileOptions);
     if (!validation.ok) return availabilityFailure(validation.diagnostic);
-    let launch: PiLaunch;
-    try {
-      launch = resolvePiLaunch({ binary: this.binary });
-    } catch (err) {
-      if (err instanceof PiLaunchError) {
-        return availabilityFailure(launchDiagnostic(this.binary, err));
-      }
-      return availabilityFailure({
-        code: 'agent-binary-resolve-failed',
-        agentId: PI_AGENT_ID,
-        agentName: PI_DISPLAY_NAME,
-        command: this.binary,
-        binaryPath: this.binary,
-        detail: errorMessage(err),
-      });
-    }
+    const resolved = this.resolveLaunch();
+    if (!resolved.ok) return availabilityFailure(resolved.diagnostic);
+    const launch = resolved.launch;
     return checkAgentAvailability({
       agentId: PI_AGENT_ID,
       agentName: PI_DISPLAY_NAME,
@@ -133,24 +117,14 @@ export class PiAdapter implements AgentAdapter {
     const options = validation.options;
     const access = options.access ?? 'read-only';
 
-    let launch: PiLaunch;
-    try {
-      launch = resolvePiLaunch({ binary: this.binary });
-    } catch (err) {
-      if (err instanceof PiLaunchError) {
-        const diagnostic = launchDiagnostic(this.binary, err);
-        throw new SpawnFailed('pi launcher unavailable', err, err.code, diagnostic);
-      }
-      const diagnostic: AgentPreflightDiagnostic = {
-        code: 'agent-binary-resolve-failed',
-        agentId: PI_AGENT_ID,
-        agentName: PI_DISPLAY_NAME,
-        command: this.binary,
-        binaryPath: this.binary,
-        detail: errorMessage(err),
-      };
-      throw new SpawnFailed('pi launcher resolution failed', err, diagnostic.code, diagnostic);
+    const resolved = this.resolveLaunch();
+    if (!resolved.ok) {
+      const message = resolved.error instanceof PiLaunchError
+        ? 'pi launcher unavailable'
+        : 'pi launcher resolution failed';
+      throw new SpawnFailed(message, resolved.error, resolved.diagnostic.code, resolved.diagnostic);
     }
+    const launch = resolved.launch;
 
     const systemPromptFile = writeSystemPromptFile(
       buildBridgeSystemPrompt(this.botIdentity, opts.promptVariant),
@@ -192,6 +166,30 @@ export class PiAdapter implements AgentAdapter {
     }
   }
 
+  private resolveLaunch():
+    | { ok: true; launch: PiLaunch }
+    | { ok: false; error: unknown; diagnostic: AgentPreflightDiagnostic } {
+    try {
+      return { ok: true, launch: resolvePiLaunch({ binary: this.binary }) };
+    } catch (err) {
+      if (err instanceof PiLaunchError) {
+        return { ok: false, error: err, diagnostic: launchDiagnostic(this.binary, err) };
+      }
+      return {
+        ok: false,
+        error: err,
+        diagnostic: {
+          code: 'agent-binary-resolve-failed',
+          agentId: PI_AGENT_ID,
+          agentName: PI_DISPLAY_NAME,
+          command: this.binary,
+          binaryPath: this.binary,
+          detail: errorMessage(err),
+        },
+      };
+    }
+  }
+
   private validateRunOptions(opts: AgentRunOptions): PiOptionsValidation {
     return this.validateOptions(
       mergeAgentOptions(this.profileOptions, runAgentOptions(opts)),
@@ -201,12 +199,15 @@ export class PiAdapter implements AgentAdapter {
 
   private validateOptions(rawOptions: unknown, runModel?: string): PiOptionsValidation {
     if (this.preferenceModel && this.preferenceModel !== 'default') {
-      return { ok: false, diagnostic: this.preferenceDiagnostic(this.preferenceModel) };
+      return {
+        ok: false,
+        diagnostic: this.optionDiagnostic(preferencesModelIssue(this.preferenceModel)),
+      };
     }
     if (runModel) {
-      return { ok: false, diagnostic: this.preferenceDiagnostic(runModel) };
+      return { ok: false, diagnostic: this.optionDiagnostic(runModelIssue(runModel)) };
     }
-    let parsed: PiRunOptions;
+    let parsed: ReturnType<typeof parsePiAgentOptions>;
     try {
       parsed = parsePiAgentOptions(rawOptions, false);
     } catch (err) {
@@ -224,13 +225,7 @@ export class PiAdapter implements AgentAdapter {
         },
       };
     }
-    const issues = requiredPiOptionsDiagnosticFields(parsed);
-    if (issues.length > 0) {
-      return { ok: false, diagnostic: missingOptionsDiagnostic(this.binary, issues) };
-    }
-    if (!parsed.model || !parsed.thinking) {
-      // Unreachable once requiredPiOptionsDiagnosticFields is empty, but keeps
-      // the return type narrowed without a non-null assertion.
+    if (!hasRequiredPiOptions(parsed)) {
       return {
         ok: false,
         diagnostic: missingOptionsDiagnostic(
@@ -239,14 +234,15 @@ export class PiAdapter implements AgentAdapter {
         ),
       };
     }
-    return {
-      ok: true,
-      options: { ...parsed, model: parsed.model, thinking: parsed.thinking },
-    };
+    return { ok: true, options: parsed };
   }
 
-  private preferenceDiagnostic(model: string): AgentPreflightDiagnostic {
-    const issue = preferencesModelIssue(model);
+  private optionDiagnostic(issue: {
+    field: string;
+    expected: string;
+    actual: string;
+    detail: string;
+  }): AgentPreflightDiagnostic {
     return {
       code: 'agent-options-invalid',
       agentId: PI_AGENT_ID,

@@ -37,8 +37,10 @@ export interface PiRunOptions extends PiAgentOptions {
   access?: EffectiveAccess;
 }
 
-export interface PiAccessFlags {
-  access: EffectiveAccess;
+/** Run options after the required model/thinking check has passed. */
+export interface ValidatedPiRunOptions extends PiRunOptions {
+  model: string;
+  thinking: PiThinkingLevel;
 }
 
 export interface PiRequiredOptionIssue {
@@ -101,23 +103,20 @@ export function piPolicyInputs(_options: unknown): Record<string, unknown> {
   return {};
 }
 
-export function mapPiEffectiveAccess(access: EffectiveAccess): PiAccessFlags {
-  switch (access) {
-    case 'read-only':
-    case 'workspace':
-    case 'full':
-      return { access };
-    default: {
-      const _never: never = access;
-      return _never;
-    }
-  }
+export function mapPiEffectiveAccess(access: EffectiveAccess): { access: EffectiveAccess } {
+  return { access };
 }
 
 /**
  * Fail-closed pre-run check: profile creation tolerates missing options, but a
  * Pi run must never fall back to Pi's own global default provider/model.
  */
+export function hasRequiredPiOptions(
+  options: PiRunOptions,
+): options is ValidatedPiRunOptions {
+  return options.model !== undefined && options.thinking !== undefined;
+}
+
 export function requiredPiOptionsDiagnosticFields(
   options: PiRunOptions,
 ): PiRequiredOptionIssue[] {
@@ -151,40 +150,55 @@ export function preferencesModelIssue(model: string): PiPreferenceModelIssue {
   };
 }
 
-export function piToolsForAccess(
-  access: EffectiveAccess,
-): readonly string[] | undefined {
-  switch (access) {
-    case 'read-only':
-      return PI_READ_ONLY_TOOLS;
-    case 'workspace':
-      return PI_WORKSPACE_TOOLS;
-    case 'full':
-      return undefined;
-    default: {
-      const _never: never = access;
-      return _never;
-    }
-  }
+export interface PiRunModelIssue {
+  field: 'model';
+  expected: 'unset';
+  actual: string;
+  detail: string;
+}
+
+export function runModelIssue(model: string): PiRunModelIssue {
+  return {
+    field: 'model',
+    expected: 'unset',
+    actual: model,
+    detail:
+      `Pi 不支持单次运行传入 model（当前值：${model}）；请在 profile 的 agent.options.model 配置模型（provider/id 形状）。`,
+  };
+}
+
+interface PiAccessPolicy {
+  readonly tools: readonly string[] | undefined;
+  readonly status: string;
 }
 
 /**
  * Honest runtime access status: Pi has no sandbox, so the tool whitelist does
  * not provide path isolation. Never claim read-only isolates the filesystem.
  */
+const PI_ACCESS_POLICY: Record<EffectiveAccess, PiAccessPolicy> = {
+  'read-only': {
+    tools: PI_READ_ONLY_TOOLS,
+    status: 'read-only（--tools read,grep,find,ls --no-extensions --no-mcp；Pi 无沙箱，read/grep/find 仍可读取工作区外路径）',
+  },
+  workspace: {
+    tools: PI_WORKSPACE_TOOLS,
+    status: 'workspace（--tools read,grep,find,ls,edit,write --no-extensions --no-mcp；Pi 无沙箱，edit/write 可写工作区外路径）',
+  },
+  full: {
+    tools: undefined,
+    status: 'full（使用 Pi 默认工具与扩展/MCP，不传工具白名单；Pi 无沙箱）',
+  },
+};
+
+export function piToolsForAccess(
+  access: EffectiveAccess,
+): readonly string[] | undefined {
+  return PI_ACCESS_POLICY[access].tools;
+}
+
 export function piAccessStatus(access: EffectiveAccess): string {
-  switch (access) {
-    case 'read-only':
-      return 'read-only（--tools read,grep,find,ls --no-extensions --no-mcp；Pi 无沙箱，read/grep/find 仍可读取工作区外路径）';
-    case 'workspace':
-      return 'workspace（--tools read,grep,find,ls,edit,write --no-extensions --no-mcp；Pi 无沙箱，edit/write 可写工作区外路径）';
-    case 'full':
-      return 'full（使用 Pi 默认工具与扩展/MCP，不传工具白名单；Pi 无沙箱）';
-    default: {
-      const _never: never = access;
-      return _never;
-    }
-  }
+  return PI_ACCESS_POLICY[access].status;
 }
 
 function isThinkingLevel(value: unknown): value is PiThinkingLevel {
