@@ -1,3 +1,4 @@
+import type { AgentPreflightDiagnostic } from '../preflight';
 import {
   asAgentOptionsObject,
   type AgentOptionsSchema,
@@ -21,7 +22,44 @@ const PROFILE_KEYS = new Set(['model', 'thinking']);
 const MODEL_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._/-]+$/;
 
 export const PI_OPTIONS_PASTE_HINT =
-  '请在 profile 配置中补上：\n"agent.options": { "model": "deepseek/deepseek-flash", "thinking": "max" }';
+  '请在 profile 的 "agent" 对象内补上：\n"options": { "model": "deepseek/deepseek-flash", "thinking": "max" }';
+
+export class PiAgentOptionsError extends Error {
+  readonly diagnostic: AgentPreflightDiagnostic;
+
+  constructor(
+    message: string,
+    issue: { field: string; expected: string; actual: string; detail: string },
+  ) {
+    super(message);
+    this.name = 'PiAgentOptionsError';
+    this.diagnostic = {
+      code: 'agent-options-invalid',
+      agentId: 'pi',
+      agentName: 'Pi',
+      command: 'pi',
+      field: issue.field,
+      expected: issue.expected,
+      actual: issue.actual,
+      detail: issue.detail,
+    };
+  }
+}
+
+function piOptionError(
+  message: string,
+  field: string,
+  expected: string,
+  actual: string,
+  guidance: string,
+): PiAgentOptionsError {
+  return new PiAgentOptionsError(message, {
+    field,
+    expected,
+    actual,
+    detail: message + '\n' + guidance + '\n' + PI_OPTIONS_PASTE_HINT,
+  });
+}
 
 export const PI_READ_ONLY_TOOLS = ['read', 'grep', 'find', 'ls'] as const;
 export const PI_WORKSPACE_TOOLS = ['read', 'grep', 'find', 'ls', 'edit', 'write'] as const;
@@ -61,24 +99,54 @@ export function parsePiAgentOptions(
   value: unknown,
   strict = false,
 ): PiRunOptions {
-  const raw = asAgentOptionsObject(value, 'pi');
+  let raw: Record<string, unknown>;
+  try {
+    raw = asAgentOptionsObject(value, 'pi');
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+    throw new PiAgentOptionsError(message, {
+      field: 'agent.options',
+      expected: 'object with model and thinking',
+      actual,
+      detail: message + '\n' + PI_OPTIONS_PASTE_HINT,
+    });
+  }
   if (strict) {
     for (const key of Object.keys(raw)) {
       if (!PROFILE_KEYS.has(key)) {
-        throw new Error(`unknown pi agent option: ${key}`);
+        throw piOptionError(
+          `unknown pi agent option: ${key}`,
+          'agent.options',
+          'model|thinking',
+          key,
+          '仅支持 model 和 thinking 两个配置项。',
+        );
       }
     }
   }
   const options: PiRunOptions = {};
   if (raw.model !== undefined) {
     if (typeof raw.model !== 'string' || !MODEL_PATTERN.test(raw.model)) {
-      throw new Error(`invalid pi agent option model: ${String(raw.model)}`);
+      throw piOptionError(
+        `invalid pi agent option model: ${String(raw.model)}`,
+        'agent.options.model',
+        'provider/id',
+        String(raw.model),
+        '模型必须为 provider/id 形状（例如 deepseek/deepseek-flash），不能包含空白或 :thinking 后缀。',
+      );
     }
     options.model = raw.model;
   }
   if (raw.thinking !== undefined) {
     if (!isThinkingLevel(raw.thinking)) {
-      throw new Error(`invalid pi agent option thinking: ${String(raw.thinking)}`);
+      throw piOptionError(
+        `invalid pi agent option thinking: ${String(raw.thinking)}`,
+        'agent.options.thinking',
+        PI_THINKING_LEVELS.join('|'),
+        String(raw.thinking),
+        `支持的 thinking 级别：${PI_THINKING_LEVELS.join('、')}。`,
+      );
     }
     options.thinking = raw.thinking;
   }

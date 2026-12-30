@@ -161,14 +161,14 @@ describe('agent preflight diagnostics', () => {
       field: 'agent.options.model',
       expected: 'provider/model',
       actual: 'missing',
-      detail: '缺少 Pi 模型配置。\n"agent.options": { "model": "deepseek/deepseek-flash", "thinking": "max" }',
+      detail: '缺少 Pi 模型配置。\n请在 profile 的 "agent" 对象内补上：\n"options": { "model": "deepseek/deepseek-flash", "thinking": "max" }',
     });
     const message = formatAgentPreflightError(err);
     expect(message).toContain('agent-options-invalid');
     expect(message).toContain('字段：agent.options.model');
     expect(message).toContain('期望：provider/model');
     expect(message).toContain('当前：missing');
-    expect(message).toContain('"agent.options": { "model": "deepseek/deepseek-flash", "thinking": "max" }');
+    expect(message).toContain('"options": { "model": "deepseek/deepseek-flash", "thinking": "max" }');
   });
 
   it('formats agent-binary-launcher-unsupported with the launcher detail', () => {

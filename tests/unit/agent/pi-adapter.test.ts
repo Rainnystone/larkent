@@ -7,7 +7,7 @@ import { formatAgentPreflightDiagnostic } from '../../../src/agent/preflight.js'
 import { log } from '../../../src/core/logger.js';
 
 const VALID_OPTIONS = { model: 'deepseek/deepseek-flash', thinking: 'max' };
-const SNIPPET = '"agent.options": { "model": "deepseek/deepseek-flash", "thinking": "max" }';
+const SNIPPET = '"options": { "model": "deepseek/deepseek-flash", "thinking": "max" }';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -73,6 +73,35 @@ describe('PiAdapter preflight diagnostics', () => {
       },
     });
     expect(() => adapter.run({ runId: 'r1', prompt: 'hi', cwd: '/tmp' })).toThrow();
+  });
+
+  it('returns structured diagnostics for invalid saved options before spawning', async () => {
+    const binary = missingBinary();
+    const adapter = new PiAdapter({
+      binary,
+      agentOptions: { model: 'deepseek/deepseek-flash', thinking: 'turbo' },
+    });
+    const availability = await adapter.checkAvailability();
+    expect(availability).toMatchObject({
+      ok: false,
+      diagnostic: {
+        code: 'agent-options-invalid',
+        agentId: 'pi',
+        agentName: 'Pi',
+        command: binary,
+        field: 'agent.options.thinking',
+        expected: 'off|minimal|low|medium|high|xhigh|max',
+        actual: 'turbo',
+      },
+    });
+    if (!availability.ok) {
+      expect(availability.diagnostic.detail).toContain(SNIPPET);
+      expect(availability.diagnostic.detail).toContain('支持的 thinking 级别');
+      const text = formatAgentPreflightDiagnostic(availability.diagnostic);
+      expect(text).toContain('agent-options-invalid');
+      expect(text).toContain(SNIPPET);
+    }
+    await expect(adapter.prepareRun()).rejects.toMatchObject({ code: 'agent-options-invalid' });
   });
 
   it('rejects a non-default preferences.model on the profile', async () => {

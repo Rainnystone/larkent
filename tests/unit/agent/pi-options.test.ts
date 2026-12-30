@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildPiArgs } from '../../../src/agent/pi/argv.js';
 import {
   PI_OPTIONS_PASTE_HINT,
+  PiAgentOptionsError,
   mapPiEffectiveAccess,
   parsePiAgentOptions,
   piAccessStatus,
@@ -46,9 +47,11 @@ describe('pi agent options', () => {
   });
 
   it('reports both missing required options with a paste-ready snippet', () => {
+    expect(PI_OPTIONS_PASTE_HINT).toContain('请在 profile 的 "agent" 对象内补上');
     expect(PI_OPTIONS_PASTE_HINT).toContain(
-      '"agent.options": { "model": "deepseek/deepseek-flash", "thinking": "max" }',
+      '"options": { "model": "deepseek/deepseek-flash", "thinking": "max" }',
     );
+    expect(PI_OPTIONS_PASTE_HINT).not.toContain('"agent.options":');
     const missing = requiredPiOptionsDiagnosticFields({});
     expect(missing.map((issue) => issue.field)).toEqual([
       'agent.options.model',
@@ -72,6 +75,53 @@ describe('pi agent options', () => {
       model: 'deepseek/deepseek-flash',
       thinking: 'max',
     })).toEqual([]);
+  });
+
+  it('throws structured preflight diagnostics for invalid stored options', () => {
+    const cases: Array<{
+      options: unknown;
+      field: string;
+      expected: string;
+      actual: string;
+    }> = [
+      {
+        options: { model: 'deepseek-flash' },
+        field: 'agent.options.model',
+        expected: 'provider/id',
+        actual: 'deepseek-flash',
+      },
+      {
+        options: { thinking: 'turbo' },
+        field: 'agent.options.thinking',
+        expected: 'off|minimal|low|medium|high|xhigh|max',
+        actual: 'turbo',
+      },
+      {
+        options: { permission: 'full' },
+        field: 'agent.options',
+        expected: 'model|thinking',
+        actual: 'permission',
+      },
+    ];
+    for (const item of cases) {
+      let caught: unknown;
+      try {
+        piAgentOptionsSchema.parse(item.options);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(PiAgentOptionsError);
+      const diagnostic = (caught as PiAgentOptionsError).diagnostic;
+      expect(diagnostic).toMatchObject({
+        code: 'agent-options-invalid',
+        agentId: 'pi',
+        agentName: 'Pi',
+        field: item.field,
+        expected: item.expected,
+        actual: item.actual,
+      });
+      expect(diagnostic.detail).toContain('"options": { "model": "deepseek/deepseek-flash", "thinking": "max" }');
+    }
   });
 
   it('rejects a non-default preferences.model instead of silently ignoring it', () => {

@@ -26,6 +26,7 @@ import { PiLaunchError, resolvePiLaunch, type PiLaunch } from './launch';
 import {
   hasRequiredPiOptions,
   PI_OPTIONS_PASTE_HINT,
+  PiAgentOptionsError,
   parsePiAgentOptions,
   preferencesModelIssue,
   requiredPiOptionsDiagnosticFields,
@@ -212,6 +213,12 @@ export class PiAdapter implements AgentAdapter {
     try {
       parsed = parsePiAgentOptions(rawOptions, false);
     } catch (err) {
+      if (err instanceof PiAgentOptionsError) {
+        return {
+          ok: false,
+          diagnostic: { ...err.diagnostic, command: this.binary },
+        };
+      }
       return {
         ok: false,
         diagnostic: {

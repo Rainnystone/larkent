@@ -33,7 +33,8 @@ describe('Pi /doctor and /status diagnostics', () => {
     expect(output).toContain('agent preflight check:');
     expect(output).toContain('agent-options-invalid');
     expect(output).toContain('agent.options.model');
-    expect(output).toContain('"agent.options": { "model": "deepseek/deepseek-flash", "thinking": "max" }');
+    expect(output).toContain('请在 profile 的 "agent" 对象内补上');
+    expect(output).toContain('"options": { "model": "deepseek/deepseek-flash", "thinking": "max" }');
   });
 
   it('explains the Pi --session-id cross-cwd caveat in /status', async () => {
@@ -63,7 +64,7 @@ describe('Pi /doctor and /status diagnostics', () => {
     const dmText = (dm?.content as { markdown?: string } | undefined)?.markdown ?? '';
     expect(dmText).toContain('agent preflight check:');
     expect(dmText).toContain('agent-options-invalid');
-    expect(dmText).toContain('"agent.options"');
+    expect(dmText).toContain('"options": { "model": "deepseek/deepseek-flash", "thinking": "max" }');
   });
 });
 
