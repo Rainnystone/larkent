@@ -89,6 +89,7 @@ export class PiAdapter implements AgentAdapter {
       command: launch.command,
       binaryPath: launch.command,
       args: [...launch.argsPrefix, '--version'],
+      includeRawOutput: true,
     });
   }
 

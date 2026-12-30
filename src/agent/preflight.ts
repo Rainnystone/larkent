@@ -31,6 +31,8 @@ export interface AgentPreflightDiagnostic {
   errno?: string;
   stdoutExcerpt?: string;
   stderrExcerpt?: string;
+  /** Opt-in: render stderrExcerpt/stdoutExcerpt verbatim in formatted diagnostics. */
+  includeRawOutput?: boolean;
   field?: string;
   expected?: string | number;
   actual?: string | number;
@@ -50,6 +52,8 @@ export interface CheckAgentVersionInput {
   realpath?: string;
   args?: readonly string[];
   timeoutMs?: number;
+  /** Include raw stderr/stdout in this probe's diagnostic (new adapters opt in). */
+  includeRawOutput?: boolean;
 }
 
 export class AgentPreflightError extends Error {
@@ -99,6 +103,7 @@ export async function checkAgentVersion(input: CheckAgentVersionInput): Promise<
       binaryPath: input.binaryPath,
       ...(input.realpath ? { realpath: input.realpath } : {}),
       args,
+      ...(input.includeRawOutput ? { includeRawOutput: true } : {}),
       stdoutExcerpt: excerpt(stdout),
       stderrExcerpt: excerpt(stderr),
     });
@@ -306,12 +311,19 @@ function formatDiagnosticBody(
 function appendDiagnosticOutput(message: string, diagnostic: AgentPreflightDiagnostic): string {
   const extra: string[] = [];
   if (diagnostic.detail) extra.push('', diagnostic.detail);
-  if (diagnostic.stderrExcerpt) extra.push('', '原始 stderr：', diagnostic.stderrExcerpt);
-  if (diagnostic.stdoutExcerpt) extra.push('', '原始 stdout：', diagnostic.stdoutExcerpt);
+  if (diagnostic.includeRawOutput) {
+    if (diagnostic.stderrExcerpt) extra.push('', '原始 stderr：', diagnostic.stderrExcerpt);
+    if (diagnostic.stdoutExcerpt) extra.push('', '原始 stdout：', diagnostic.stdoutExcerpt);
+  }
   if (extra.length === 0) return message;
   const lines = message.split('\n');
   const codeLine = lines.pop();
   return [...lines, ...extra, '', ...(codeLine ? [codeLine] : [])].join('\n');
+}
+
+/** True for diagnostics that opted into detail or raw-output rendering. */
+export function hasExtendedDiagnosticOutput(diagnostic: AgentPreflightDiagnostic): boolean {
+  return diagnostic.detail !== undefined || diagnostic.includeRawOutput === true;
 }
 
 export function getAgentPreflightDiagnostic(err: unknown): AgentPreflightDiagnostic | undefined {
