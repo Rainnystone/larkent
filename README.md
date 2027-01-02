@@ -1,10 +1,10 @@
 # Larkent: Agent for lark
 
-Bring your coding agents into Feishu / Lark. Larkent connects conversations to Claude Code, Codex CLI, Kimi Code, Grok Build, Cursor CLI, Antigravity CLI, Devin CLI, and MiniMax Code running on your own machine or server.
+Bring your coding agents into Feishu / Lark. Larkent connects conversations to Claude Code, Codex CLI, Kimi Code, Grok Build, Cursor CLI, Antigravity CLI, Devin CLI, MiniMax Code, and Pi running on your own machine or server.
 
 Larkent grew out of [zarazhangrui/lark-coding-agent-bridge](https://github.com/zarazhangrui/lark-coding-agent-bridge), which connects Feishu / Lark to Claude Code and Codex. The original project supplied the idea and a working foundation: a bot in your chat, a separate session for each conversation, replies that update while the agent works, and everything running on your own machine with your own logins.
 
-Larkent keeps that experience and extends it to more agents. The main difference is that all eight CLIs now share one foundation, so sessions, commands, and recovery after a restart or a dropped connection work the same way whichever agent you choose. Each bot still has its own profile, credentials, sessions, and schedule. Larkent also adds scheduled reminders and agent tasks, skills that every CLI can use, and a local web console for managing profiles.
+Larkent keeps that experience and extends it to more agents. The main difference is that all nine CLIs now share one foundation, so sessions, commands, and recovery after a restart or a dropped connection work the same way whichever agent you choose. Each bot still has its own profile, credentials, sessions, and schedule. Larkent also adds scheduled reminders and agent tasks, skills that every CLI can use, and a local web console for managing profiles.
 
 **English** | [简体中文](README.zh.md)
 
@@ -29,12 +29,15 @@ Larkent keeps that experience and extends it to more agents. The main difference
 | Antigravity CLI | `antigravity` | `agy` |
 | Devin CLI | `devin` | `devin` |
 | MiniMax Code | `minimax-code` | `mcode` |
+| Pi | `pi` | `pi` or Pi's `dist/bundle/cli.js` |
 
-All eight use the same runtime contracts. CLI-specific options, image handling, and native history support remain adapter-specific. Select the agent explicitly when creating a profile.
+All nine use the same runtime contracts. CLI-specific options, image handling, and native history support remain adapter-specific. Select the agent explicitly when creating a profile.
+
+**Pi profiles.** Set `agent.options.model` (a `provider/id` pair) and `agent.options.thinking` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) in the profile before the first run; missing options fail preflight with a paste-ready snippet and never fall back to Pi's global default model. Pi has no sandbox: `read-only` and `workspace` only narrow the tool whitelist (`read-only`: `read,grep,find,ls`; `workspace` adds `edit,write`) and disable extensions and MCP; they do not isolate filesystem paths. `full` leaves Pi's default tools, extensions, and MCP available and is equivalent to the local account's shell access. On Windows, prefer an absolute `agent.binaryPath` pointing at Pi's `dist/bundle/cli.js`; Larkent runs JavaScript launchers with Node and never silently spawns the npm `.cmd`/`.ps1` shim. See [Pi execution](docs/operations.md#pi-execution) for details.
 
 ## Requirements
 
-- Node.js 24 LTS (recommended and used by CI). Node.js 22.12 or newer on the 22.x line is also supported.
+- Node.js 24 LTS (recommended and used by CI). Node.js 22.12 or newer on the 22.x line is also supported. Pi profiles require Node.js 22.19.0 or newer.
 - pnpm matching the version in [package.json](package.json).
 - At least one supported coding CLI installed and logged in.
 - [Lark CLI](https://github.com/larksuite/cli) installed.
@@ -62,6 +65,8 @@ node bin/lark-channel-bridge.mjs run --profile my-agent
 ```
 
 Follow the application registration prompts in a terminal with TTY support. For an existing application, pass `--app-id` and enter its secret when prompted. Add `--tenant lark` for Lark global.
+
+For Pi, edit the profile's required `agent.options.model` and `agent.options.thinking` values before the first run, and on Windows set `agent.binaryPath` to Pi's absolute `dist/bundle/cli.js` path. See [Supported agents](#supported-agents) for details.
 
 **Complete owner authorization during first setup.** App registration is only one part of setup. The setup agent must also ask the owner to complete full user-identity OAuth with `--domain all`, within this profile's environment. Then verify a real wiki/document read and a read from another chat the owner can access. Valid authorization is reused after restarts.
 
@@ -166,7 +171,7 @@ The POST is versioned JSON with no message body:
 pnpm ci:local
 ```
 
-This runs the repository's diff checks, tests, type checking, and build. Real CLI smoke tests require their corresponding installed CLI and explicit environment switches; see the [operations guide](docs/operations.md#development-checks).
+This runs the repository's diff checks, tests, type checking, and build. Real CLI smoke tests require their corresponding installed CLI and explicit environment switches; see the [operations guide](docs/operations.md#development-checks) for every switch and command. For Pi, run `PI_REAL_SMOKE=1 pnpm exec vitest run tests/process/pi-real.smoke.test.ts` with Node.js 22.19.0 or newer and a logged-in Pi (PowerShell: `$env:PI_REAL_SMOKE='1'`).
 
 - [Agent setup](docs/agent-setup.md)
 - [Runtime terminology](CONTEXT.md)

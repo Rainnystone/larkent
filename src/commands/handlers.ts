@@ -2,6 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute } from 'node:path';
 import { capabilityForProfile } from '../agent/capability';
+import {
+  formatAgentPreflightDiagnostic,
+  getAgentPreflightDiagnostic,
+  hasExtendedDiagnosticOutput,
+} from '../agent/preflight';
 import { DEFAULT_MODEL, normalizeModelSelection, supportedModels } from '../agent/models';
 import { descriptorFor } from '../agent/registry';
 import { GROUP_MSG_SCOPE, hasGroupMsgScope } from '../bot/app-scope';
@@ -585,6 +590,7 @@ async function statusCardFor(ctx: UserActionContext): Promise<object> {
     sessionId: isThreadResume ? catalogEntry?.resumeHandle : sess?.resumeHandle,
     emptySessionText: isThreadResume ? '(未建立)' : undefined,
     sessionStale: !isThreadResume && Boolean(cwd && sess && sess.cwd !== cwd),
+    sessionNote: descriptorFor(ctx.controls.profileConfig.agentKind).resume.note,
     agentName: ctx.agent.displayName,
     runtimeAccess: runtimeAccessStatus(ctx.controls.profileConfig),
     larkCliStatus: await larkCliStatus(ctx),
@@ -932,7 +938,7 @@ export async function handleDoctor(args: string, ctx: UserActionContext): Promis
     return;
   }
   const runtimeAccess = runtimeAccessStatus(ctx.controls.profileConfig);
-  const doctorReport = (echoCheck: string): string =>
+  const doctorReport = (echoCheck: string, preflightCheck?: string): string =>
     buildDoctorReport(ctx, {
       workspaceCheck: `ok (${workspace.cwdRealpath})`,
       policyCheck:
@@ -940,6 +946,7 @@ export async function handleDoctor(args: string, ctx: UserActionContext): Promis
           ? `ok sandbox=${policy.sandbox}`
           : `ok ${runtimeAccess.label}=${policy.permissionMode}`,
       echoCheck,
+      ...(preflightCheck ? { preflightCheck } : {}),
     });
 
   // In group / topic chats other members would see the result card. Ack
@@ -969,6 +976,17 @@ export async function handleDoctor(args: string, ctx: UserActionContext): Promis
     doctorInFlightProfiles.delete(profileKey);
     if (err instanceof RunRejected && err.code === 'pool-full') {
       await reply(ctx, doctorReport('pool-full'));
+      return;
+    }
+    const diagnostic = getAgentPreflightDiagnostic(err);
+    if (diagnostic && hasExtendedDiagnosticOutput(diagnostic)) {
+      log.fail('command', err, { step: 'doctor.submit', code: diagnostic.code });
+      reportMetric('command_fail', 1, { step: 'doctor.submit' });
+      await sendDoctorReport(
+        ctx,
+        isP2p,
+        doctorReport('failed', formatAgentPreflightDiagnostic(diagnostic)),
+      );
       return;
     }
     log.fail('command', err, { step: 'doctor.submit' });
@@ -1049,12 +1067,30 @@ export async function handleDoctor(args: string, ctx: UserActionContext): Promis
   }
 }
 
+async function sendDoctorReport(
+  ctx: UserActionContext,
+  isP2p: boolean,
+  report: string,
+): Promise<void> {
+  if (isP2p) {
+    await reply(ctx, report);
+    return;
+  }
+  try {
+    await ctx.channel.send(ctx.msg.senderId, { markdown: report });
+  } catch (err) {
+    log.fail('command', err, { step: 'doctor.report' });
+    reportMetric('command_fail', 1, { step: 'doctor.report' });
+  }
+}
+
 function buildDoctorReport(
   ctx: UserActionContext,
   opts: {
     workspaceCheck?: string;
     policyCheck?: string;
     echoCheck?: string;
+    preflightCheck?: string;
   } = {},
 ): string {
   const queue = ctx.processPool?.snapshot();
@@ -1091,6 +1127,9 @@ function buildDoctorReport(
     ...(opts.workspaceCheck ? [`workspace check: ${opts.workspaceCheck}`] : []),
     ...(opts.policyCheck ? [`policy check: ${opts.policyCheck}`] : []),
     ...(opts.echoCheck ? [`agent echo check: ${opts.echoCheck}`] : []),
+    ...(opts.preflightCheck
+      ? [`agent preflight check:`, ...opts.preflightCheck.split('\n').map((line) => `  ${line}`)]
+      : []),
   ].join('\n');
 }
 

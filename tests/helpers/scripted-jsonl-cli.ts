@@ -2,8 +2,12 @@ import { readFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { writeScriptedJsonlExecutable, type ScriptedJsonlExecutable } from './fake-executable.js';
 
-export const PIN_AGENT_KINDS = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code'] as const;
+export const PIN_AGENT_KINDS = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code', 'pi'] as const;
 export type PinAgentKind = (typeof PIN_AGENT_KINDS)[number];
+
+export function pinProfileOptions(kind: PinAgentKind): Record<string, unknown> {
+  return kind === 'pi' ? { model: 'deepseek/deepseek-flash', thinking: 'max' } : {};
+}
 
 export interface JsonlScript {
   lines: unknown[];
@@ -105,6 +109,7 @@ export interface KindCliInstall {
 const PIN_SESSION = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const PIN_THREAD = 'thread-pin-codex';
 const PIN_KIMI_SESSION = 'session_pin_kimi';
+const PIN_PI_SESSION = 'PIN_PI_SESSION';
 const PIN_CURSOR_SESSION = 'c6b62c6f-7ead-4fd6-9922-e952131177ff';
 const PIN_ANSWER = 'PINNED_ANSWER';
 const PIN_ERROR = 'PINNED_ERROR';
@@ -126,6 +131,7 @@ export function pinAgentKind(kind: PinAgentKind): PinAgentKind {
     case 'antigravity':
     case 'devin':
     case 'minimax-code':
+    case 'pi':
       return kind;
     default: {
       const _never: never = kind;
@@ -152,6 +158,8 @@ export function defaultBinaryName(kind: PinAgentKind): string {
       return 'devin';
     case 'minimax-code':
       return 'mcode';
+    case 'pi':
+      return 'pi';
     default: {
       const _never: never = kind;
       throw new Error(`unhandled agent kind: ${String(_never)}`);
@@ -177,6 +185,8 @@ export function envBinVarName(kind: PinAgentKind): string {
       return 'LARK_CHANNEL_DEVIN_BIN';
     case 'minimax-code':
       return 'LARK_CHANNEL_MCODE_BIN';
+    case 'pi':
+      return 'LARK_CHANNEL_PI_BIN';
     default: {
       const _never: never = kind;
       throw new Error(`unhandled agent kind: ${String(_never)}`);
@@ -202,6 +212,8 @@ export function adapterDisplayName(kind: PinAgentKind): string {
       return 'Devin CLI';
     case 'minimax-code':
       return 'MiniMax Code';
+    case 'pi':
+      return 'Pi';
     default: {
       const _never: never = kind;
       throw new Error(`unhandled agent kind: ${String(_never)}`);
@@ -353,6 +365,54 @@ export function jsonlScript(kind: PinAgentKind, scenario: 'success' | 'error'): 
               output: PIN_ANSWER,
             },
           },
+        ],
+      };
+    case 'pi':
+      return {
+        lines: [
+          {
+            type: 'session',
+            version: 3,
+            id: PIN_PI_SESSION,
+            timestamp: '2026-01-01T00:00:00.000Z',
+            cwd: '/tmp',
+          },
+          { type: 'agent_start' },
+          { type: 'turn_start' },
+          {
+            type: 'message_start',
+            message: { role: 'assistant', content: [], stopReason: 'pending' },
+          },
+          { type: 'message_update', assistantMessageEvent: { type: 'text_start', contentIndex: 0 } },
+          {
+            type: 'message_update',
+            assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: PIN_ANSWER },
+          },
+          {
+            type: 'message_update',
+            assistantMessageEvent: { type: 'text_end', contentIndex: 0, content: PIN_ANSWER },
+          },
+          {
+            type: 'message_end',
+            message: {
+              role: 'assistant',
+              provider: 'deepseek',
+              model: 'deepseek-flash',
+              stopReason: 'stop',
+              content: [{ type: 'text', text: PIN_ANSWER }],
+              usage: {
+                input: 12,
+                output: 4,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 1,
+                cost: { input: 0.001, output: 0.002, cacheRead: 0, cacheWrite: 0, total: 0.003 },
+              },
+            },
+          },
+          { type: 'turn_end' },
+          { type: 'agent_end' },
+          { type: 'agent_settled', aborted: false },
         ],
       };
     default: {

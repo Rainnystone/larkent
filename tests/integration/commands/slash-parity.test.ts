@@ -19,6 +19,7 @@ import {
   PIN_AGENT_KINDS,
   adapterDisplayName,
   pinAgentKind,
+  pinProfileOptions,
   stabilizePinSnapshot,
   type PinAgentKind,
 } from '../../helpers/scripted-jsonl-cli.js';
@@ -150,6 +151,7 @@ function appConfig(kind: PinAgentKind, workspace: string): ProfileConfig {
     accounts: { app: { id: 'app-id', secret: 'secret', tenant: 'feishu' } },
     access: { admins: ['ou-admin'] },
     larkCli: { identityPreset: 'bot-only' },
+    options: pinProfileOptions(kind),
     ...(kind === 'codex' ? { codex: { binaryPath: '/usr/local/bin/codex', inheritCodexHome: false } } : {}),
   });
   config.workspaces.default = workspace;

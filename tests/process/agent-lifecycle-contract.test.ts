@@ -10,7 +10,7 @@ import { log } from '../../src/core/logger.js';
 import { RunExecutor } from '../../src/runtime/run-executor.js';
 import type { RunPolicyAllow } from '../../src/policy/run-policy.js';
 import type { AgentEvent } from '../../src/agent/types.js';
-import { PIN_AGENT_KINDS, jsonlScript, type PinAgentKind } from '../helpers/scripted-jsonl-cli.js';
+import { PIN_AGENT_KINDS, jsonlScript, pinProfileOptions, type PinAgentKind } from '../helpers/scripted-jsonl-cli.js';
 import { installControlledKindCli } from '../helpers/controlled-kind-cli.js';
 import { createTmpProfile, type TmpProfile } from '../helpers/tmp-profile.js';
 
@@ -28,6 +28,7 @@ async function fixture(kind: PinAgentKind) {
     agentKind: kind,
     binaryPath: fake.path,
     accounts: { app: { id: 'test-app', secret: 'test-secret', tenant: 'feishu' } },
+    options: pinProfileOptions(kind),
     ...(kind === 'codex' ? {
       codex: { binaryPath: fake.path, inheritCodexHome: false, codexHome: join(tmp.root, 'codex') },
     } : {}),

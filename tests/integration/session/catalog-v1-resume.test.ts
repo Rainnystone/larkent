@@ -15,6 +15,7 @@ import {
   PIN_AGENT_KINDS,
   adapterDisplayName,
   pinAgentKind,
+  pinProfileOptions,
   type PinAgentKind,
 } from '../../helpers/scripted-jsonl-cli.js';
 import { createTmpProfile, type TmpProfile } from '../../helpers/tmp-profile.js';
@@ -119,26 +120,24 @@ describe('P2 catalog v1 resume continuity', () => {
     await Promise.all([h.sessions.flush(), h.catalog.flush(), h.workspaces.flush()]);
   }, 20_000);
 
-  it('keeps committed v1 catalog files loadable without rewriting the fixture bytes', async () => {
-    for (const kind of PIN_AGENT_KINDS) {
-      const pinned = pinAgentKind(kind);
-      const tmp = await createTmpProfile(`catalog-load-${pinned}-`);
-      cleanups.push(tmp.cleanup);
-      const dest = join(tmp.profile, 'sessions.json.catalog.json');
-      await copyFile(join(fixtureRoot, `catalog-v1-${pinned}.json`), dest);
-      const catalog = new SessionCatalog(dest);
-      await catalog.load();
-      const entries = catalog.entries();
-      expect(entries).toHaveLength(1);
-      expect(entries[0]?.agentId).toBe(pinned);
-      expect(entries[0]?.cwdRealpath).toBe('/PINNED_CWD');
-      expect(entries[0]?.policyFingerprint).toBe('PINNED_FP');
-      expect(entries[0]?.resumeHandle).toBe(
-        pinned === 'codex' ? 'thread-v1-codex' : `sess-v1-${pinned}`,
-      );
-      expect(entries[0]).not.toHaveProperty('sessionId');
-      expect(entries[0]).not.toHaveProperty('threadId');
-    }
+  it.each(PIN_AGENT_KINDS)('keeps the committed %s v1 catalog fixture loadable without rewriting the fixture bytes', async (kind) => {
+    const pinned = pinAgentKind(kind);
+    const tmp = await createTmpProfile(`catalog-load-${pinned}-`);
+    cleanups.push(tmp.cleanup);
+    const dest = join(tmp.profile, 'sessions.json.catalog.json');
+    await copyFile(join(fixtureRoot, `catalog-v1-${pinned}.json`), dest);
+    const catalog = new SessionCatalog(dest);
+    await catalog.load();
+    const entries = catalog.entries();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.agentId).toBe(pinned);
+    expect(entries[0]?.cwdRealpath).toBe('/PINNED_CWD');
+    expect(entries[0]?.policyFingerprint).toBe('PINNED_FP');
+    expect(entries[0]?.resumeHandle).toBe(
+      pinned === 'codex' ? 'thread-v1-codex' : `sess-v1-${pinned}`,
+    );
+    expect(entries[0]).not.toHaveProperty('sessionId');
+    expect(entries[0]).not.toHaveProperty('threadId');
   });
 });
 
@@ -169,6 +168,7 @@ async function createHarness(kind: PinAgentKind): Promise<{
         tenant: 'feishu',
       },
     },
+    options: pinProfileOptions(kind),
     ...(kind === 'codex' ? { codex: { binaryPath: '/usr/local/bin/codex', inheritCodexHome: false } } : {}),
   });
   const workspaces = new WorkspaceStore(join(tmp.profile, 'workspaces.json'));

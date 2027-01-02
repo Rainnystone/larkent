@@ -21,13 +21,15 @@ import { DevinAdapter } from '../../../src/agent/devin/adapter.js';
 import { GrokAdapter } from '../../../src/agent/grok/adapter.js';
 import { KimiAdapter } from '../../../src/agent/kimi/adapter.js';
 import { MinimaxCodeAdapter } from '../../../src/agent/minimax-code/adapter.js';
+import { PiAdapter } from '../../../src/agent/pi/adapter.js';
 import { FakeAgentAdapter } from '../../helpers/fake-agent.js';
 import { createFakeChannel, type FakeChannel } from '../../helpers/fake-channel.js';
-import { writeVersionExecutable, writeScriptedJsonlExecutableFile } from '../../helpers/fake-executable.js';
+import { writeVersionExecutable, writeScriptedJsonlExecutable, writeScriptedJsonlExecutableFile } from '../../helpers/fake-executable.js';
 import {
   PIN_AGENT_KINDS,
   adapterDisplayName,
   cursorVersionedHelpText,
+  installKindCli,
   pinAgentKind,
   withEnvBin,
   withIsolatedPath,
@@ -71,14 +73,16 @@ describe('P7 preflight and detection', () => {
         await withEnvBin('codex', undefined, async () => {
           await withEnvBin('kimi', undefined, async () => {
             await withEnvBin('cursor', undefined, async () => {
-              await withIsolatedPath(dir, async () => {
-                await expect(detectInstalledAgents()).resolves.toEqual([
-                  { kind: 'grok', binaryPath: grok },
-                  { kind: 'claude', binaryPath: claude },
-                  { kind: 'codex', binaryPath: codex },
-                  { kind: 'kimi', binaryPath: kimi },
-                  { kind: 'cursor', binaryPath: agent },
-                ]);
+              await withEnvBin('pi', undefined, async () => {
+                await withIsolatedPath(dir, async () => {
+                  await expect(detectInstalledAgents()).resolves.toEqual([
+                    { kind: 'grok', binaryPath: grok },
+                    { kind: 'claude', binaryPath: claude },
+                    { kind: 'codex', binaryPath: codex },
+                    { kind: 'kimi', binaryPath: kimi },
+                    { kind: 'cursor', binaryPath: agent },
+                  ]);
+                });
               });
             });
           });
@@ -96,8 +100,10 @@ describe('P7 preflight and detection', () => {
         await withEnvBin('codex', undefined, async () => {
           await withEnvBin('kimi', undefined, async () => {
             await withEnvBin('cursor', undefined, async () => {
-              await withIsolatedPath(dir, async () => {
-                await expect(detectInstalledAgents()).resolves.toEqual([]);
+              await withEnvBin('pi', undefined, async () => {
+                await withIsolatedPath(dir, async () => {
+                  await expect(detectInstalledAgents()).resolves.toEqual([]);
+                });
               });
             });
           });
@@ -114,10 +120,56 @@ describe('P7 preflight and detection', () => {
         await withEnvBin('claude', 'missing-claude', async () => {
           await withEnvBin('codex', 'missing-codex', async () => {
             await withEnvBin('cursor', 'missing-cursor', async () => {
-              await withIsolatedPath(dir, async () => {
-                await expect(detectInstalledAgents()).resolves.toEqual([
-                  { kind: 'kimi', binaryPath: kimi },
-                ]);
+              await withEnvBin('pi', undefined, async () => {
+                await withIsolatedPath(dir, async () => {
+                  await expect(detectInstalledAgents()).resolves.toEqual([
+                    { kind: 'kimi', binaryPath: kimi },
+                  ]);
+                });
+              });
+            });
+          });
+        });
+      });
+    });
+  });
+
+  it('honors LARK_CHANNEL_PI_BIN with a node script path', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'pin-detect-env-pi-'));
+    const pi = await writeScriptedJsonlExecutable(dir, 'pi-custom', { version: '1.12.0' });
+    await withEnvBin('pi', pi.path, async () => {
+      await withEnvBin('grok', 'missing-grok', async () => {
+        await withEnvBin('claude', 'missing-claude', async () => {
+          await withEnvBin('codex', 'missing-codex', async () => {
+            await withEnvBin('kimi', 'missing-kimi', async () => {
+              await withEnvBin('cursor', 'missing-cursor', async () => {
+                await withIsolatedPath(dir, async () => {
+                  await expect(detectInstalledAgents()).resolves.toEqual([
+                    { kind: 'pi', binaryPath: pi.path },
+                  ]);
+                });
+              });
+            });
+          });
+        });
+      });
+    });
+  });
+
+  it('resolves a PATH-installed pi shim to its node script', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'pin-detect-path-pi-'));
+    const installed = await installKindCli(dir, 'pi');
+    await withEnvBin('pi', undefined, async () => {
+      await withEnvBin('grok', 'missing-grok', async () => {
+        await withEnvBin('claude', 'missing-claude', async () => {
+          await withEnvBin('codex', 'missing-codex', async () => {
+            await withEnvBin('kimi', 'missing-kimi', async () => {
+              await withEnvBin('cursor', 'missing-cursor', async () => {
+                await withIsolatedPath(dir, async () => {
+                  await expect(detectInstalledAgents()).resolves.toEqual([
+                    { kind: 'pi', binaryPath: installed.fake.path },
+                  ]);
+                });
               });
             });
           });
@@ -248,6 +300,11 @@ async function missingAdapter(kind: PinAgentKind, root: string) {
       return new DevinAdapter({ binary: missing });
     case 'minimax-code':
       return new MinimaxCodeAdapter({ binary: missing });
+    case 'pi':
+      return new PiAdapter({
+        binary: missing,
+        agentOptions: { model: 'deepseek/deepseek-flash', thinking: 'max' },
+      });
     default: {
       const _never: never = kind;
       throw new Error(`unhandled agent kind: ${String(_never)}`);
@@ -291,6 +348,7 @@ function missingDoctorEchoCheck(kind: PinAgentKind): string {
     case 'antigravity':
     case 'devin':
     case 'minimax-code':
+    case 'pi':
       return 'failed';
     default: {
       const _never: never = kind;

@@ -1,10 +1,10 @@
 # Larkent: Agent for lark
 
-把你的 coding agent 接入飞书 / Lark。通过私聊或群聊，使用运行在自己电脑或服务器上的 Claude Code、Codex CLI、Kimi Code、Grok Build、Cursor CLI、Antigravity CLI、Devin CLI 和 MiniMax Code。
+把你的 coding agent 接入飞书 / Lark。通过私聊或群聊，使用运行在自己电脑或服务器上的 Claude Code、Codex CLI、Kimi Code、Grok Build、Cursor CLI、Antigravity CLI、Devin CLI、MiniMax Code 和 Pi。
 
 Larkent 源自 [zarazhangrui/lark-coding-agent-bridge](https://github.com/zarazhangrui/lark-coding-agent-bridge)——一个把飞书 / Lark 连接到 Claude Code 和 Codex 的桥接工具。上游项目提供了最初的想法和可用的基础：在聊天里和 bot 对话、每个会话独立延续、回复在 agent 工作时持续更新，以及在本机用自己的账号运行。
 
-Larkent 保留这些体验，并扩展到更多 agent。主要区别在于，八种 CLI 现在共用同一套基础，所以无论选择哪个 agent，会话、命令以及重启或断线后的恢复都表现一致。每个 bot 仍拥有独立的 profile，单独保存凭据、会话和定时任务。Larkent 还内置定时提醒与 agent 任务、各 CLI 都能使用的 skill，以及用于管理 profile 的本地 Web 控制台。
+Larkent 保留这些体验，并扩展到更多 agent。主要区别在于，九种 CLI 现在共用同一套基础，所以无论选择哪个 agent，会话、命令以及重启或断线后的恢复都表现一致。每个 bot 仍拥有独立的 profile，单独保存凭据、会话和定时任务。Larkent 还内置定时提醒与 agent 任务、各 CLI 都能使用的 skill，以及用于管理 profile 的本地 Web 控制台。
 
 [English](README.md) | **简体中文**
 
@@ -29,12 +29,15 @@ Larkent 保留这些体验，并扩展到更多 agent。主要区别在于，八
 | Antigravity CLI | `antigravity` | `agy` |
 | Devin CLI | `devin` | `devin` |
 | MiniMax Code | `minimax-code` | `mcode` |
+| Pi | `pi` | `pi` 或 Pi 的 `dist/bundle/cli.js` |
 
-八种 CLI 遵循相同的运行契约。各自的参数、图片处理和原生历史能力由对应适配器负责；创建 profile 时明确选择 agent。
+九种 CLI 遵循相同的运行契约。各自的参数、图片处理和原生历史能力由对应适配器负责；创建 profile 时明确选择 agent。
+
+**Pi profile。** 首次运行前在 profile 中设置 `agent.options.model`（`provider/id` 格式）和 `agent.options.thinking`（`off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`）；缺少配置时预检会失败并给出可直接粘贴的片段，不会回退到 Pi 的全局默认模型。Pi 没有沙箱：`read-only` 和 `workspace` 只收窄工具白名单（`read-only`：`read,grep,find,ls`；`workspace` 增加 `edit,write`）并禁用扩展与 MCP，不会隔离文件系统路径；`full` 保留 Pi 的默认工具、扩展和 MCP，等同于本机账号的 shell 权限。Windows 上建议将 `agent.binaryPath` 设为 Pi 的 `dist/bundle/cli.js` 绝对路径；Larkent 用 Node 启动 JavaScript launcher，绝不静默 spawn npm 的 `.cmd`/`.ps1` shim。详见 [Pi 执行说明](docs/operations.md#pi-execution)。
 
 ## 环境要求
 
-- 推荐 Node.js 24 LTS，CI 使用此版本。也支持 22.x 系列的 22.12 或更新版本。
+- 推荐 Node.js 24 LTS，CI 使用此版本。也支持 22.x 系列的 22.12 或更新版本。Pi profile 要求 Node.js 22.19.0 或更新版本。
 - pnpm 版本以 [package.json](package.json) 为准。
 - 至少安装并登录一种支持的 coding CLI。
 - 已安装 [Lark CLI](https://github.com/larksuite/cli)。
@@ -62,6 +65,8 @@ node bin/lark-channel-bridge.mjs run --profile my-agent
 ```
 
 在支持 TTY 的终端中按提示完成应用注册。使用已有应用时添加 `--app-id`，再按提示输入 secret；国际版 Lark 添加 `--tenant lark`。
+
+使用 Pi 时，请在首次运行前编辑 profile 中必填的 `agent.options.model` 和 `agent.options.thinking`；Windows 上还需把 `agent.binaryPath` 设为 Pi 的 `dist/bundle/cli.js` 绝对路径。详见 [支持的 CLI](#支持的-cli)。
 
 **首次 setup 必须完成 owner 用户身份授权。** 除应用注册外，负责 setup 的 agent 还要主动请 owner 在当前 profile 的环境中完成一次 `--domain all` 完整用户身份 OAuth，然后验证实际 wiki/文档读取，以及 owner 有权访问的另一个群的记录读取。有效授权在重启后复用。
 
@@ -166,7 +171,7 @@ POST 是带版本的 JSON，不含消息正文：
 pnpm ci:local
 ```
 
-该命令执行 diff 检查、测试、类型检查和构建。真实 CLI smoke 需要安装相应 CLI 并显式开启环境开关，见 [运行指南](docs/operations.md#development-checks)。
+该命令执行 diff 检查、测试、类型检查和构建。真实 CLI smoke 需要安装相应 CLI 并显式开启环境开关；所有开关和命令见 [运行指南](docs/operations.md#development-checks)。Pi 的运行方式为在 Node.js 22.19.0 或更新版本及已登录的 Pi 环境下执行 `PI_REAL_SMOKE=1 pnpm exec vitest run tests/process/pi-real.smoke.test.ts`（PowerShell 中先设置 `$env:PI_REAL_SMOKE='1'`）。
 
 - [Agent setup](docs/agent-setup.md)
 - [运行术语](CONTEXT.md)

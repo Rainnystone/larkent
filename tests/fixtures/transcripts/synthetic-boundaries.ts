@@ -11,6 +11,7 @@ const messages: Record<ReplayKind, unknown> = {
   antigravity: { event: 'step_update', step_update: { step_index: 0, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Narration.' } },
   devin: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Narration.' }, messageId: 'message-1' },
   'minimax-code': { type: 'item.started', item: { id: 'message-1:message', type: 'agent_message', contentDelta: 'Narration.' } },
+  pi: { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'Narration.' } },
 };
 const tools: Record<ReplayKind, unknown> = {
   claude: { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tool-1', name: 'Read', input: { path: 'README.md' } }] } },
@@ -21,6 +22,7 @@ const tools: Record<ReplayKind, unknown> = {
   antigravity: { event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'view_file', tool_info: { name: 'view_file', parameters: { path: 'README.md' } } } },
   devin: { sessionUpdate: 'tool_call', toolCallId: 'tool-1', kind: 'read', rawInput: { path: 'README.md' } },
   'minimax-code': { type: 'item.started', item: { id: 'message-1:tool:0', type: 'tool_call', toolCall: { id: 'tool-1', name: 'read', status: 1, input: { path: 'README.md' } } } },
+  pi: { type: 'tool_execution_start', toolCallId: 'tool-1', toolName: 'Read', args: { path: 'README.md' } },
 };
 const end: Record<ReplayKind, ReplayStep> = {
   claude: { method: 'translate', args: [{ type: 'result', subtype: 'success' }] },
@@ -31,6 +33,7 @@ const end: Record<ReplayKind, ReplayStep> = {
   antigravity: { method: 'translate', args: [{ event: 'result', result: { status: 'SUCCESS' } }] },
   devin: { method: 'finish', args: ['end_turn'] },
   'minimax-code': { method: 'translate', args: [{ type: 'exec.completed', result: { type: 'exec.result', status: 'succeeded' } }] },
+  pi: { method: 'translate', args: [{ type: 'agent_settled', aborted: false }] },
 };
 
 export function syntheticBoundaries(kind: ReplayKind): ReplayCase[] {

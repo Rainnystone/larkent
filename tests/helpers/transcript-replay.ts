@@ -7,10 +7,11 @@ import { CursorJsonlTranslator } from '../../src/agent/cursor/jsonl';
 import { AntigravityJsonlTranslator } from '../../src/agent/antigravity/jsonl';
 import { DevinTranscriptTranslator } from '../../src/agent/devin/transcript';
 import { MinimaxCodeJsonlTranslator } from '../../src/agent/minimax-code/jsonl';
+import { PiJsonlTranslator } from '../../src/agent/pi/jsonl';
 import type { AgentEvent } from '../../src/agent/types';
 import { stripTerminalText } from '../../src/agent/terminal-text';
 
-export const replayKinds = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code'] as const;
+export const replayKinds = ['claude', 'codex', 'kimi', 'grok', 'cursor', 'antigravity', 'devin', 'minimax-code', 'pi'] as const;
 export type ReplayKind = typeof replayKinds[number];
 
 /**
@@ -19,9 +20,11 @@ export type ReplayKind = typeof replayKinds[number];
  * forbade tool-calling prompts, so no real tool transcript exists for it.
  * `tests/fixtures/transcripts/minimax-code/README.md` records the gap, and its
  * tool pairing is covered by unit tests and synthetic boundaries instead.
+ * Pi is in the same position: its real captures are tool-free and
+ * `tests/fixtures/transcripts/pi/README.md` records the gap.
  */
 export const toolCaptureKinds: readonly ReplayKind[] = replayKinds.filter(
-  (kind) => kind !== 'minimax-code',
+  (kind) => kind !== 'minimax-code' && kind !== 'pi',
 );
 export interface ReplayStep {
   method: 'translate' | 'finish' | 'fail';
@@ -38,7 +41,7 @@ const translators = {
   claude: ClaudeStreamTranslator, codex: CodexJsonlTranslator, kimi: KimiJsonlTranslator,
   grok: GrokJsonlTranslator, cursor: CursorJsonlTranslator,
   antigravity: AntigravityJsonlTranslator, devin: DevinTranscriptTranslator,
-  'minimax-code': MinimaxCodeJsonlTranslator,
+  'minimax-code': MinimaxCodeJsonlTranslator, pi: PiJsonlTranslator,
 };
 
 /** A fresh real translator per sequence; no adapter, process, credentials or clock. */

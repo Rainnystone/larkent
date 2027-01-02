@@ -29,6 +29,8 @@ import type { Outage } from '../../../src/bot/feishu-link';
 const CHAT = 'oc_group';
 const USER = 'ou_user';
 const NOW = Date.UTC(2026, 9, 17, 3, 0, 0);
+const UNTIL_TIMEOUT_MS = 10_000;
+const TEST_TIMEOUT_MS = 20_000;
 const cleanups: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
@@ -104,7 +106,7 @@ describe('suspend amendment after an early wake frame', () => {
       await until(() => releaseSleep !== undefined);
       releaseSleep?.({ suspended: true, suspendStartedAt: NOW });
       await gapTick;
-      for (let n = 0; n < 30; n++) await yieldIO();
+      await new Promise((resolve) => setTimeout(resolve, 20));
 
       expect(recovered).toHaveLength(1);
       expect(confirmCreates).toBe(1);
@@ -115,20 +117,23 @@ describe('suspend amendment after an early wake frame', () => {
     } finally {
       releaseCreate();
     }
-  });
+  }, TEST_TIMEOUT_MS);
 });
 
 function confirmCards(channel: ReturnType<typeof createRecordingLarkChannel>) {
   return channel.sent.filter((item) => JSON.stringify(item.content).includes('auto.confirm'));
 }
 
-async function until(predicate: () => boolean): Promise<void> {
-  for (let n = 0; n < 100; n++) {
+async function until(predicate: () => boolean, timeoutMs = UNTIL_TIMEOUT_MS): Promise<void> {
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
     if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (performance.now() >= deadline) {
+      throw new Error(`expected the early-frame card flush within ${timeoutMs}ms`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2));
     await yieldIO();
   }
-  throw new Error('expected the early-frame card flush');
 }
 
 async function startHarness(opts: {

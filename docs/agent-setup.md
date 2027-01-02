@@ -1,6 +1,6 @@
 # Agent setup: first Feishu connection
 
-For agents performing deployment or connection tasks. Applies to Claude Code, Codex CLI, Kimi Code, Grok Build, Cursor CLI, Antigravity CLI, Devin CLI, and MiniMax Code.
+For agents performing deployment or connection tasks. Applies to Claude Code, Codex CLI, Kimi Code, Grok Build, Cursor CLI, Antigravity CLI, Devin CLI, MiniMax Code, and Pi.
 
 First-time setup of each profile has three parts:
 
@@ -20,6 +20,7 @@ User-identity authorization is stored in the current profile's lark-cli director
    - Verify that Cursor's `agent` is actually Cursor CLI.
    - The MiniMax Code executable is `mcode` (`mcode --version`); this adapter requires its headless exec entry point (`mcode exec --help`). Local adapter probes were verified with 0.8.3; that is a tested version, not a guessed minimum.
    - The Devin CLI executable is `devin` (`devin --version`); this adapter requires its native stdio ACP entry point (`devin acp --help`). Local adapter smoke was verified with 3000.11.92; this is a tested version, not a guessed minimum.
+   - The Pi executable is `pi` (`pi --version`), or use its Node entry point `dist/bundle/cli.js` run with Node. Pi profiles require Node.js 22.19.0 or newer. On Windows, save the absolute `dist/bundle/cli.js` path in `agent.binaryPath` (or `LARK_CHANNEL_PI_BIN`): the bridge never silently spawns the npm `pi.cmd`/`pi.ps1` shim and resolves JavaScript launchers with the current Node (`process.execPath`); an unresolvable launcher fails preflight with `agent-binary-launcher-unsupported` and names the `cli.js` path to configure. Keep Pi's own login and do not change Pi's global default model or provider: the profile must set `agent.options.model` (`provider/id`) and `agent.options.thinking` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Missing options fail preflight before spawning with `agent-options-invalid` and a paste-ready snippet. Pi has no sandbox: `read-only` and `workspace` narrow only Pi's tool whitelist (`read-only`: `read,grep,find,ls`; `workspace` adds `edit,write`) and disable extensions and MCP; they do not isolate filesystem paths. `full` uses Pi's defaults (tools, extensions and MCP) and is equivalent to the local account's shell access. Local adapter smoke was verified with 1.12.0; this is a tested version, not a guessed minimum.
 3. Run `pnpm install --frozen-lockfile`, then `pnpm build`, then check `node bin/lark-channel-bridge.mjs --help`. Use this checkout's local entry point from now on.
 
 **Completion criteria:** dependencies and build succeed; the target CLI is logged in and runs. Record the actual CLI version, source branch/SHA, and code directory.

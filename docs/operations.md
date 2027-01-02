@@ -110,9 +110,9 @@ Evidence from the P03 code phase (2026-10-19):
 - An isolated install of Linux x64 `@larksuite/cli@1.0.98` printed `lark-cli version 1.0.98`. Only version/help were run, confirming the `lark-channel` binding, strict-mode's read/write distinction, and that `auth status --verify` is a network check. No binding, login, or platform request was performed.
 - In the matching release tag [v1.0.98 (ac81f505)](https://github.com/larksuite/cli/tree/ac81f5056ab88f37d581d25916f3dab85abfca76), [token_lock.go](https://github.com/larksuite/cli/blob/ac81f5056ab88f37d581d25916f3dab85abfca76/internal/auth/token_lock.go) uses in-process and cross-process locks; [uat_client.go](https://github.com/larksuite/cli/blob/ac81f5056ab88f37d581d25916f3dab85abfca76/internal/auth/uat_client.go) re-reads inside the lock, checks store writability, and compares the original credential generation before writing back. This is source evidence; it does not claim 1.0.98 is the minimum version.
 - Automated regression starts the real adapter/subprocess through `startChannel` and uses a synthetic authorization principal and a controllable credential-store stand-in. It verifies human/automated concurrency on the shared directory, a single refresh, and unchanged config for later human sessions, covering bot/user and failure paths. The stand-in version is `0.0.0-controlled`; it does not represent the native CLI or real platform acceptance.
-- **Operator-pending (P09)**: on the target deployment version/OS/credential store, verify the real CLI's concurrent refresh, actual Feishu operations with authorized bot/user, and actual selection by the eight model CLIs. This phase has no such results.
+- **Operator-pending (P09)**: on the target deployment version/OS/credential store, verify the real CLI's concurrent refresh, actual Feishu operations with authorized bot/user, and actual selection by the nine model CLIs. This phase has no such results.
 
-`LARK_CHANNEL_CLAUDE_BIN`, `LARK_CHANNEL_CODEX_BIN`, `LARK_CHANNEL_KIMI_BIN`, `LARK_CHANNEL_GROK_BIN`, `LARK_CHANNEL_CURSOR_BIN`, `LARK_CHANNEL_ANTIGRAVITY_BIN`, `LARK_CHANNEL_DEVIN_BIN`, and `LARK_CHANNEL_MCODE_BIN` resolve and save the executable path when a profile is created. Existing profiles use the saved `agent.binaryPath`; to change the executable, stop the profile first, then update the path. The data root and the coding CLI's login directory are different things. The Antigravity executable is `agy`. The MiniMax Code executable is `mcode`.
+`LARK_CHANNEL_CLAUDE_BIN`, `LARK_CHANNEL_CODEX_BIN`, `LARK_CHANNEL_KIMI_BIN`, `LARK_CHANNEL_GROK_BIN`, `LARK_CHANNEL_CURSOR_BIN`, `LARK_CHANNEL_ANTIGRAVITY_BIN`, `LARK_CHANNEL_DEVIN_BIN`, `LARK_CHANNEL_MCODE_BIN`, and `LARK_CHANNEL_PI_BIN` resolve and save the executable path when a profile is created. Existing profiles use the saved `agent.binaryPath`; to change the executable, stop the profile first, then update the path. The data root and the coding CLI's login directory are different things. The Antigravity executable is `agy`. The MiniMax Code executable is `mcode`. The Pi executable is `pi` or its Node entry point `dist/bundle/cli.js`; the bridge runs JavaScript launchers with the current Node (`process.execPath`) and never silently spawns a Windows npm `.cmd`/`.ps1` shim. When the launcher cannot be resolved, preflight reports `agent-binary-launcher-unsupported` and points at the absolute `cli.js` path for `agent.binaryPath`.
 
 ### MiniMax Code headless execution
 
@@ -134,6 +134,15 @@ Every new or loaded session receives the current run's permissions before its pr
 
 Model aliases `opus` and `sonnet` select the first matching ordinary model advertised by Devin. `swe-2-max` selects the SWE-2 family and max thought level when exposed separately. Explicit `swe-2-*` selections restate the matching thought level when it is exposed separately, so a resumed session does not keep a previous tier. Unavailable explicit models or configuration values fail visibly. These rules also apply when resuming; the adapter does not silently create a new conversation after a failed load.
 
+### Pi execution
+
+Pi runs through `pi --mode json` (or its Node entry point `dist/bundle/cli.js`). The user prompt travels on stdin with no `-p` or positional prompt flag, and the bridge system prompt is written to a temporary file passed as `--append-system-prompt` and removed after the run. `agent.options.model` must be a `provider/id` pair and `agent.options.thinking` one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; both are passed as `--model` and `--thinking`. Missing or invalid options fail with `agent-options-invalid` (before spawning; invalid saved values fail during profile load) and a paste-ready `"options"` snippet to add inside the profile's `"agent"` object, and never fall back to Pi's global default model or provider. `preferences.model` must stay `default`; another value is rejected with field `preferences.model`. `--no-approve` and `--offline` are always passed.
+
+The session header's session id is the resume handle; resume uses `--session-id <id>`. Pi opens a session found for the current working directory and creates a new one when that id is unknown there, so resuming the same id from another cwd starts a new session and loses the old context; Pi warns on stderr and the bridge records that line as `agent.stderr`. `/status` shows this note.
+
+Access maps to Pi's tool whitelist: `read-only` passes `--tools read,grep,find,ls`; `workspace` passes `--tools read,grep,find,ls,edit,write`; both also pass `--no-extensions --no-mcp`; `full` passes no tool flags and uses Pi's defaults (tools, extensions and MCP). Pi has no sandbox: the whitelist restricts tool names, not filesystem paths, and `full` is equivalent to the local account's shell access. A missing access hint defaults to `read-only`.
+
+In JSON mode an assistant error still exits 0; `message_end.stopReason`/`errorMessage` and the missing terminal decide failure. `agent_settled` is the only terminal record; a stream that ends without it fails with `pi exited before an agent_settled event`. Pi requires Node.js 22.19.0 or newer. Tool-event shapes come from the real-capture fixtures, synthetic boundaries and unit tests; tool loops and live Feishu acceptance remain operator-pending.
 
 ## External bridge plugins
 
@@ -207,9 +216,9 @@ Retain `source.reference` when following a resource link. `stale-plugin-referenc
 
 The automated catalog, real-client IM and subprocess checks cover synthetic pure skills and command/script bundles, shared profiles, restart/resume, dependencies, ambiguity and containment. Real model selection, the deployment's native CLI versions/access modes, paid model calls, and real Feishu bot/user permissions remain operator acceptance work; skipped opt-in smoke tests are not evidence of those checks.
 
-### Eight-CLI invocation contract and operator evidence
+### Nine-CLI invocation contract and operator evidence
 
-`pnpm exec vitest run tests/process/seven-cli-bridge-contract.*.test.ts tests/process/bridge-tools.test.ts` runs without native CLI logins or opt-in flags. The eight-row suite starts the actual profile adapters through `startChannel`, using controlled runtime executables (`0.0.0-controlled`, no model). Each child invokes the shared client with JSON stdin and reads actual results before replying. The matrix includes external package scripts, discovery, schema/query, same-turn correction, create/replace/delete confirmation receipts, pause/resume, result queries after automatic execution, fresh credentials, forged-context rejection, completion and stop revocation. Runtime, package and working paths contain spaces and shell metacharacters. The existing CI runs this suite inside `pnpm test` on Ubuntu, macOS and Windows; inspect the exact commit's job logs for eight executed rows.
+`pnpm exec vitest run tests/process/seven-cli-bridge-contract.*.test.ts tests/process/bridge-tools.test.ts` runs without native CLI logins or opt-in flags. The nine-row suite starts the actual profile adapters through `startChannel`, using controlled runtime executables (`0.0.0-controlled`, no model). Each child invokes the shared client with JSON stdin and reads actual results before replying. The matrix includes external package scripts, discovery, schema/query, same-turn correction, create/replace/delete confirmation receipts, pause/resume, result queries after automatic execution, fresh credentials, forged-context rejection, completion and stop revocation. Runtime, package and working paths contain spaces and shell metacharacters. The existing CI runs this suite inside `pnpm test` on Ubuntu, macOS and Windows; inspect the exact commit's job logs for nine executed rows.
 
 | Adapter | Control-process new/resumed IM | Scheduled runs / result continuation | Native CLI version/model and new/resume loops |
 | --- | --- | --- | --- |
@@ -221,6 +230,7 @@ The automated catalog, real-client IM and subprocess checks cover synthetic pure
 | Antigravity | Covered; existing full-access mapping retained | Fresh fires; human continuation resumes fire conversation | Operator-pending |
 | Devin | Covered via native ACP-shaped control peer; current permissions reapplied after load | Fresh fires; human continuation resumes fire session | macOS local new/resume, tools, sandbox and stop smoke passed (3000.11.92, swe-2-high); real Feishu acceptance pending |
 | MiniMax Code | Covered; full-access argv and `--session` resume retained | Fresh fires; human continuation resumes fire session | Operator-pending; tool-free local probes only (mcode 0.8.3) |
+| Pi | Covered; tool-whitelist access argv and `--session-id` resume retained | Fresh fires; human continuation resumes fire session | Local tool-free new/resume smoke passed (1.12.0, deepseek/deepseek-flash, thinking max); tool loops and real Feishu acceptance pending |
 
 These are adapter/control-process checks. A synthetic native-config sentinel staying unchanged does not establish native plugin loading, trust enforcement or a model tool loop. Scheduled fires intentionally start fresh; a human follow-up to their result is an IM run with current facts and a new credential, even when it resumes that session.
 
@@ -350,6 +360,7 @@ CURSOR_REAL_SMOKE=1 pnpm exec vitest run tests/process/cursor-real.smoke.test.ts
 ANTIGRAVITY_REAL_SMOKE=1 pnpm exec vitest run tests/process/antigravity-real.smoke.test.ts
 DEVIN_REAL_SMOKE=1 pnpm exec vitest run tests/process/devin-real.smoke.test.ts
 MCODE_REAL_SMOKE=1 pnpm exec vitest run tests/process/minimax-code-real.smoke.test.ts
+PI_REAL_SMOKE=1 pnpm exec vitest run tests/process/pi-real.smoke.test.ts
 KEEP_AWAKE_REAL_SMOKE=1 pnpm exec vitest run tests/integration/platform/keep-awake-holder.smoke.test.ts
 ```
 
@@ -358,6 +369,8 @@ Test file paths are relative to the repo root. Real smoke tests call the logged-
 The DEVIN opt-in smoke uses `swe-2-high` (`DEVIN_SMOKE_MODEL` may select another installed model) and requires the logged-in native CLI, local `lark-cli`, and this checkout's built bridge client. It checks new/resumed sessions, exact file formatting, synthetic loopback tool calls with same-turn correction, native sandbox denial and cancellation. It sends no real Feishu messages and changes no login state. The sandbox case creates and removes a disposable `.larkent-devin-sandbox-*` directory in the user's home to avoid the system-temp write exception.
 
 The MiniMax Code opt-in smoke uses two tool-free turns (new session, then `--session` resume) so it verifies the adapter's argv, stream translation and resume handle without spending quota on a native tool loop. It requires the logged-in `mcode` binary and sends no real Feishu messages.
+
+The Pi opt-in smoke uses two tool-free turns (new session, then `--session-id` resume) with explicit `deepseek/deepseek-flash` and `thinking: max` (`PI_REAL_SMOKE_MODEL` may override the model but must keep the `provider/id` form). It checks the JSON-mode event stream, model and usage reporting, resume handle, and a second turn that recalls the first answer; it requires Node.js 22.19.0 or newer and a logged-in Pi (tested with 1.12.0), uses a temporary session directory and working directory without changing Pi's global configuration, and sends no real Feishu messages. In PowerShell set `$env:PI_REAL_SMOKE='1'` before the same test command.
 
 The keep-awake smoke runs the real Windows PowerShell holder, so it needs Windows and nothing else. It is opt-in for a reason of its own: on a hosted Windows runner the holder's just-compiled binding did not report `held` within 60 s, and every test sharing that runner slowed down for the minute. Run it before changing the holder script.
 

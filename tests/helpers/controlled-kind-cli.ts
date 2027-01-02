@@ -36,7 +36,8 @@ export async function installControlledKindCli(root: string, kind: PinAgentKind,
         .replaceAll('thread-pin-codex', resumeHandle)
         .replaceAll('session_pin_kimi', resumeHandle)
         .replaceAll('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', resumeHandle)
-        .replaceAll('c6b62c6f-7ead-4fd6-9922-e952131177ff', resumeHandle);
+        .replaceAll('c6b62c6f-7ead-4fd6-9922-e952131177ff', resumeHandle)
+        .replaceAll('PIN_PI_SESSION', resumeHandle);
       const lines = script.lines.map(line => {
         const mapped = typeof line === 'string' ? mapIdentity(line) : JSON.parse(mapIdentity(JSON.stringify(line)));
         if (mapped && typeof mapped === 'object' && mapped.cwd === '/tmp') delete mapped.cwd;

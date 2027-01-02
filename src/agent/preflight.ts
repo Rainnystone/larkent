@@ -13,7 +13,9 @@ export type AgentPreflightErrorCode =
   | 'agent-version-check-signaled'
   | 'agent-version-check-nonzero-exit'
   | 'agent-version-check-empty-output'
-  | 'agent-access-unsupported';
+  | 'agent-access-unsupported'
+  | 'agent-options-invalid'
+  | 'agent-binary-launcher-unsupported';
 
 export interface AgentPreflightDiagnostic {
   code: AgentPreflightErrorCode;
@@ -29,9 +31,13 @@ export interface AgentPreflightDiagnostic {
   errno?: string;
   stdoutExcerpt?: string;
   stderrExcerpt?: string;
+  /** Opt-in: render stderrExcerpt/stdoutExcerpt verbatim in formatted diagnostics. */
+  includeRawOutput?: boolean;
   field?: string;
   expected?: string | number;
   actual?: string | number;
+  /** Optional actionable explanation (e.g. paste-ready config snippet or launcher remedy). */
+  detail?: string;
 }
 
 export type AgentAvailability =
@@ -46,6 +52,8 @@ export interface CheckAgentVersionInput {
   realpath?: string;
   args?: readonly string[];
   timeoutMs?: number;
+  /** Include raw stderr/stdout in this probe's diagnostic (new adapters opt in). */
+  includeRawOutput?: boolean;
 }
 
 export class AgentPreflightError extends Error {
@@ -95,6 +103,7 @@ export async function checkAgentVersion(input: CheckAgentVersionInput): Promise<
       binaryPath: input.binaryPath,
       ...(input.realpath ? { realpath: input.realpath } : {}),
       args,
+      ...(input.includeRawOutput ? { includeRawOutput: true } : {}),
       stdoutExcerpt: excerpt(stdout),
       stderrExcerpt: excerpt(stderr),
     });
@@ -197,6 +206,14 @@ export function formatAgentPreflightError(err: AgentPreflightError): string {
 
 export function formatAgentPreflightDiagnostic(diagnostic: AgentPreflightDiagnostic): string {
   const command = commandForDisplay(diagnostic);
+  const formatted = formatDiagnosticBody(diagnostic, command);
+  return appendDiagnosticOutput(formatted, diagnostic);
+}
+
+function formatDiagnosticBody(
+  diagnostic: AgentPreflightDiagnostic,
+  command: string,
+): string {
   switch (diagnostic.code) {
     case 'agent-binary-not-found':
       return [
@@ -272,7 +289,41 @@ export function formatAgentPreflightDiagnostic(diagnostic: AgentPreflightDiagnos
         `请调整该 profile 的 ${diagnostic.field ?? 'permissions'} 后重试。`,
         `错误码：${diagnostic.code}`,
       ].join('\n');
+    case 'agent-options-invalid':
+      return [
+        `✗ 本地 ${diagnostic.agentName} 配置无效。`,
+        '',
+        `字段：${diagnostic.field ?? 'unknown'}`,
+        `期望：${diagnostic.expected ?? 'unknown'}`,
+        `当前：${diagnostic.actual ?? 'unknown'}`,
+        `错误码：${diagnostic.code}`,
+      ].join('\n');
+    case 'agent-binary-launcher-unsupported':
+      return [
+        `✗ 本地 ${diagnostic.agentName} 的启动器无法解析，已拒绝回退到 shell shim。`,
+        '',
+        '请根据下方详情修复启动器，或在 profile 的 agent.binaryPath 中配置可直接执行的完整路径。',
+        `错误码：${diagnostic.code}`,
+      ].join('\n');
   }
+}
+
+function appendDiagnosticOutput(message: string, diagnostic: AgentPreflightDiagnostic): string {
+  const extra: string[] = [];
+  if (diagnostic.detail) extra.push('', diagnostic.detail);
+  if (diagnostic.includeRawOutput) {
+    if (diagnostic.stderrExcerpt) extra.push('', '原始 stderr：', diagnostic.stderrExcerpt);
+    if (diagnostic.stdoutExcerpt) extra.push('', '原始 stdout：', diagnostic.stdoutExcerpt);
+  }
+  if (extra.length === 0) return message;
+  const lines = message.split('\n');
+  const codeLine = lines.pop();
+  return [...lines, ...extra, '', ...(codeLine ? [codeLine] : [])].join('\n');
+}
+
+/** True for diagnostics that opted into detail or raw-output rendering. */
+export function hasExtendedDiagnosticOutput(diagnostic: AgentPreflightDiagnostic): boolean {
+  return diagnostic.detail !== undefined || diagnostic.includeRawOutput === true;
 }
 
 export function getAgentPreflightDiagnostic(err: unknown): AgentPreflightDiagnostic | undefined {

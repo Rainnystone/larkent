@@ -596,6 +596,102 @@ describe('agy error discards resume', { timeout: 20_000 }, () => {
     expect(h.ledger!.getIncompleteFrom()!).toBeLessThanOrEqual(inbound.createTime);
   });
 
+  it('keeps an unrecord marker created while a completing scan waits between its mark and snapshot', async () => {
+    let listCalled = false;
+    let releaseList!: () => void;
+    const listGate = new Promise<void>((resolve) => { releaseList = resolve; });
+    cleanups.push(async () => { releaseList(); });
+
+    let releaseScanFlush!: () => void;
+    const scanFlushGate = new Promise<void>((resolve) => { releaseScanFlush = resolve; });
+    let markScanFlushReached!: () => void;
+    const scanFlushReached = new Promise<void>((resolve) => { markScanFlushReached = resolve; });
+    let markConcurrentSeen!: () => void;
+    const concurrentSeen = new Promise<void>((resolve) => { markConcurrentSeen = resolve; });
+
+    const h = await harness({
+      agentKind: 'antigravity',
+      journal: true,
+      ledger: true,
+      messageReply: 'card',
+      chatMode: 'topic',
+      onMessageList: async () => {
+        listCalled = true;
+        await listGate;
+      },
+      onLedgerLoaded: (ledger) => {
+        let minAnchor: number | undefined;
+        let scanMarkSeen = false;
+        let flushGated = false;
+        const originalMark = ledger.markScanIncomplete.bind(ledger);
+        const originalFlush = ledger.flush.bind(ledger);
+        ledger.markScanIncomplete = (anchor: number) => {
+          const token = originalMark(anchor);
+          if (minAnchor === undefined) {
+            minAnchor = anchor;
+          } else if (anchor < minAnchor) {
+            minAnchor = anchor;
+            scanMarkSeen = true;
+          } else if (scanMarkSeen) {
+            markConcurrentSeen();
+          }
+          return token;
+        };
+        ledger.flush = async () => {
+          await originalFlush();
+          if (scanMarkSeen && !flushGated) {
+            flushGated = true;
+            markScanFlushReached();
+            await scanFlushGate;
+          }
+        };
+      },
+    });
+    await scanFlushReached;
+
+    const scope = 'oc_topic:omt_t1';
+    h.sessions.set(scope, 'sess-topic', h.cwd, 'antigravity');
+    h.catalog.upsertActive({
+      scopeId: scope,
+      agentId: 'antigravity',
+      cwdRealpath: h.cwd,
+      policyFingerprint: 'fp-seed',
+      resumeHandle: 'sess-topic',
+    });
+
+    const inbound = topicMessage('topic-race', 'recover after scan');
+    await h.channel.handlers.message?.(inbound);
+    await vi.advanceTimersByTimeAsync(600);
+    await waitFor(() => h.agent.manual.length === 1);
+    expect(h.ledger?.has('topic-race')).toBe(true);
+
+    const firstAttempt = h.agent.manual[0]!;
+    firstAttempt.push({ type: 'system', resumeHandle: 'sess-topic' });
+    firstAttempt.push({
+      type: 'error',
+      message: 'upstream failed',
+      terminationReason: 'failed',
+      invalidateResume: 'sess-topic',
+    });
+    firstAttempt.close();
+    firstAttempt.releaseCleanup();
+    await waitFor(() => listCalled);
+
+    const disconnecting = h.bridge.disconnect();
+    await drainIO();
+    releaseList();
+    await concurrentSeen;
+    expect(h.ledger?.getIncompleteFrom()).toBeDefined();
+
+    releaseScanFlush();
+    await disconnecting;
+
+    expect(h.agent.runOptions).toHaveLength(1);
+    expect(h.ledger?.has('topic-race')).toBe(false);
+    expect(h.ledger?.getIncompleteFrom()).toBeDefined();
+    expect(h.ledger!.getIncompleteFrom()!).toBeLessThanOrEqual(inbound.createTime);
+  });
+
   it('preserves the original task instead of bare 继续 when a keep-session continuation hits no-answer ERROR and auto-reruns fresh', async () => {
     const info = vi.spyOn(logger.log, 'info').mockImplementation(() => {});
     const h = await harness({ agentKind: 'antigravity', journal: true, messageReply: 'card' });
@@ -1128,6 +1224,7 @@ async function harness(options: {
   agentKind: 'antigravity' | 'claude';
   journal?: boolean;
   ledger?: boolean;
+  onLedgerLoaded?: (ledger: BackfillLedger) => void;
   messageReply?: 'text' | 'card';
   cotMessages?: 'off' | 'brief' | 'detailed';
   chatMode?: 'group' | 'topic';
@@ -1144,7 +1241,10 @@ async function harness(options: {
   const ledger = options.ledger
     ? new BackfillLedger(join(tmp.profile, 'backfill-state.json'))
     : undefined;
-  if (ledger) await ledger.load();
+  if (ledger) {
+    await ledger.load();
+    options.onLedgerLoaded?.(ledger);
+  }
   const mediaDir = join(tmp.profile, 'media');
   if (journal) await mkdir(mediaDir, { recursive: true });
   const cfg = createDefaultProfileConfig({

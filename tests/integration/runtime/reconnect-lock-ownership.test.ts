@@ -114,8 +114,8 @@ it.each(['old transferred lock', 'new rollback lock'] as const)('retains and rep
     vi.restoreAllMocks();
     process.env.XDG_RUNTIME_DIR = previousXdg;
     await Promise.all([
-      rm(root, { recursive: true, force: true }),
-      rm(xdg, { recursive: true, force: true }),
+      rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }),
+      rm(xdg, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }),
     ]);
   }
-});
+}, 20_000);

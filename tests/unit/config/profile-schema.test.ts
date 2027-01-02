@@ -419,6 +419,53 @@ describe('profile schema', () => {
     ).toThrow(/invalid antigravity agent option printTimeout/);
   });
 
+  it('validates Pi agent.options strictly while allowing optionless profile creation', () => {
+    const defaults = createDefaultProfileConfig({
+      agentKind: 'pi',
+      accounts: { app },
+    });
+    expect(defaults.agent.kind).toBe('pi');
+    expect(defaults.agent.options).toBeUndefined();
+
+    const created = createDefaultProfileConfig({
+      agentKind: 'pi',
+      accounts: { app },
+      options: { model: 'deepseek/deepseek-flash', thinking: 'max' },
+    });
+    expect(created.agent.options).toEqual({
+      model: 'deepseek/deepseek-flash',
+      thinking: 'max',
+    });
+    const roundTrip = normalizeProfileConfig(created);
+    expect(roundTrip.agent.options).toEqual({
+      model: 'deepseek/deepseek-flash',
+      thinking: 'max',
+    });
+    expect(() =>
+      normalizeProfileConfig({
+        schemaVersion: 3,
+        agent: { kind: 'pi', options: { model: 'deepseek-flash' } },
+        agentKind: 'pi',
+        accounts: { app },
+      }),
+    ).toThrow(/invalid pi agent option model/);
+    expect(() =>
+      normalizeProfileConfig({
+        schemaVersion: 3,
+        agent: { kind: 'pi', options: { thinking: 'turbo' } },
+        agentKind: 'pi',
+        accounts: { app },
+      }),
+    ).toThrow(/invalid pi agent option thinking/);
+    expect(() =>
+      normalizeProfileConfig({
+        schemaVersion: 3,
+        agent: { kind: 'pi', options: { permission: 'full' } },
+        agentKind: 'pi',
+        accounts: { app },
+      }),
+    ).toThrow(/unknown pi agent option: permission/);
+  });
   it('aligns Codex history with agent.binaryPath when the two fields disagree', () => {
     const cfg = normalizeProfileConfig({
       schemaVersion: 3,
