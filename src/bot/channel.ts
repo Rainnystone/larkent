@@ -124,7 +124,8 @@ import {
 } from '../automations/scheduler';
 import type { AutomationItem, AutomationsStore } from '../automations/store';
 import { deploymentPluginCatalog, type PluginCatalog } from '../plugins/catalog';
-import type { ToolRunContext } from '../bridge-tools/server';
+import { createMcpHub, isMcpHubActive, type McpHub } from '../mcp/hub';
+import type { ToolMcpAccessor, ToolRunContext } from '../bridge-tools/server';
 import { ChatModeCache, type ChatMode } from './chat-mode-cache';
 import { isAutomationRunScope, isAutomationScope, parseAutomationRunScope } from './scope';
 import { handleCommentMention } from './comments';
@@ -376,6 +377,8 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
         })
       : undefined;
   const pluginCatalog = await deploymentPluginCatalog(deps.appPaths?.rootDir ?? dirname(controls.configPath));
+  let mcpHub: McpHub | undefined;
+  let mcpToolAccessor: ToolMcpAccessor | undefined;
   const outboundTimeoutMs = deps.outboundTimeoutMs ?? OUTBOUND_REQUEST_TIMEOUT_MS;
   let channelForCards: LarkChannel | undefined;
   const continuations = createContinuations({
@@ -627,6 +630,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           outboundTimeoutMs,
           automations: deps.automations,
           pluginCatalog,
+          ...(mcpToolAccessor ? { mcp: mcpToolAccessor } : {}),
           autoAuth,
           automationsScheduler: automationsCtl.scheduler,
           ...(deps.now ? { now: deps.now } : {}),
@@ -851,6 +855,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           ...automationOutbox,
           executor,
           pluginCatalog,
+          ...(mcpToolAccessor ? { mcp: mcpToolAccessor } : {}),
           sessions,
           ...(sessionCatalog ? { sessionCatalog } : {}),
           workspaces,
@@ -1050,38 +1055,64 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     controls.meeting = meetingManager;
   }
 
-  await channel.connect();
-  await started.tick();
-  const ownerRefresh = createOwnerRefreshController({
-    controls,
-    source: channel,
-    appId: cfg.accounts.app.id,
-  });
-  await ownerRefresh.start();
-  const knownChatsRefresh = startKnownChatsRefreshTimer(channel, controls);
-
-  const identity = channel.botIdentity;
-  // Late-bind the bot's own IM identity into the agent adapter so the system
-  // prompt can state "this open_id is you" with the real value. Covers both
-  // initial start and credential-swap reconnects (both go through here).
-  if (identity?.openId) {
-    agent.setBotIdentity?.({
-      openId: identity.openId,
-      ...(identity.name ? { name: identity.name } : {}),
+  let ownerRefresh: ReturnType<typeof createOwnerRefreshController> | undefined;
+  let knownChatsRefresh: { stop(): void } | undefined;
+  try {
+    try {
+      const active = isMcpHubActive(pluginCatalog, controls.profileConfig.mcp);
+      const profileSecrets = controls.profileConfig.secrets ?? cfg.secrets;
+      const hub = createMcpHub({
+        catalog: pluginCatalog,
+        ...(controls.profileConfig.mcp ? { mcp: controls.profileConfig.mcp } : {}),
+        ...(profileSecrets ? { secrets: profileSecrets } : {}),
+        ...(deps.appPaths ? { secretPaths: { secretsFile: deps.appPaths.secretsFile, keystoreSaltFile: deps.appPaths.keystoreSaltFile } } : {}),
+      });
+      mcpHub = hub;
+      if (active) mcpToolAccessor = hub;
+    } catch {
+      log.warn('mcp', 'hub-init-failed', { reason: 'create-failed' });
+    }
+    await channel.connect();
+    await started.tick();
+    ownerRefresh = createOwnerRefreshController({
+      controls,
+      source: channel,
+      appId: cfg.accounts.app.id,
     });
-  }
-  log.info('ws', 'connected', {
-    bot: identity?.name ?? 'unknown',
-    openId: identity?.openId ?? '-',
-    agent: `${agent.displayName} (${agent.id})`,
-    appId: cfg.accounts.app.id,
-    procId: controls.processId,
-  });
-  console.log('正在监听消息。按 Ctrl+C 退出。\n');
+    await ownerRefresh.start();
+    knownChatsRefresh = startKnownChatsRefreshTimer(channel, controls);
 
-  if (automationsScheduler) await automationsScheduler.start();
-  if (userAuthRenewal) await userAuthRenewal.start();
-  await awaitDeferredBoard(automationsCtl.board);
+    const identity = channel.botIdentity;
+    // Late-bind the bot's own IM identity into the agent adapter so the system
+    // prompt can state "this open_id is you" with the real value. Covers both
+    // initial start and credential-swap reconnects (both go through here).
+    if (identity?.openId) {
+      agent.setBotIdentity?.({
+        openId: identity.openId,
+        ...(identity.name ? { name: identity.name } : {}),
+      });
+    }
+    log.info('ws', 'connected', {
+      bot: identity?.name ?? 'unknown',
+      openId: identity?.openId ?? '-',
+      agent: `${agent.displayName} (${agent.id})`,
+      appId: cfg.accounts.app.id,
+      procId: controls.processId,
+    });
+    console.log('正在监听消息。按 Ctrl+C 退出。\n');
+
+    if (automationsScheduler) await automationsScheduler.start();
+    if (userAuthRenewal) await userAuthRenewal.start();
+    await awaitDeferredBoard(automationsCtl.board);
+
+  } catch (error) {
+    ownerRefresh?.stop();
+    knownChatsRefresh?.stop();
+    await mcpHub?.close().catch(() => {
+      log.warn('mcp', 'hub-close-failed', { reason: 'startup-failure' });
+    });
+    throw error;
+  }
 
   return {
     channel,
@@ -1113,8 +1144,8 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       const consumers = [...runConsumers];
       activeRuns.pauseNewRuns('bridge-disconnect');
       pool.cancelPending();
-      ownerRefresh.stop();
-      knownChatsRefresh.stop();
+      ownerRefresh?.stop();
+      knownChatsRefresh?.stop();
       started.stop();
       // A reconnect keeps meeting membership while stopping local timers.
       meetingManager?.dispose();
@@ -1123,6 +1154,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       const first = await Promise.allSettled([
         channel.disconnect(),
         activeRuns.stopAll(opts?.stopReason ?? { type: 'shutdown-signal' }),
+        ...(mcpHub ? [mcpHub.close()] : []),
         ...consumers,
       ]);
       // Run cleanup and bot event consumption are distinct completion points.
@@ -1131,7 +1163,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
         sessions.flush(), sessionCatalog?.flush(), callbackNonceStore?.flush(), workspaces.flush(),
         ledger?.flush(), journal?.flush(), deps.automations?.flush(),
       ]);
-      const steps = ['channel', 'stopAll', ...consumers.map(() => 'run-consumer'),
+      const steps = ['channel', 'stopAll', ...(mcpHub ? ['mcp-hub'] : []), ...consumers.map(() => 'run-consumer'),
         'sessions', 'catalog', 'callback-nonces', 'workspaces', 'ledger', 'journal', 'automations'];
       const failures: unknown[] = [];
       for (const [index, result] of [...first, ...saved].entries()) {
@@ -1463,6 +1495,7 @@ function markClosingArrival(
 interface RunBatchDeps {
   outbox: Outbox;
   pluginCatalog: PluginCatalog;
+  mcp?: ToolMcpAccessor;
   channel: LarkChannel;
   executor: RunExecutor;
   sessions: SessionStore;
@@ -1500,6 +1533,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   const {
     outbox,
     channel,
+    mcp,
     executor,
     sessions,
     sessionCatalog,
@@ -1654,6 +1688,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   const senderUnavailable = automationUnavailableForSender(lastMsg);
   const toolContext: ToolRunContext = {
     catalog, profile: controls.profile, chatId, actorId: lastMsg.senderId,
+    ...(mcp ? { mcp } : {}),
     runType: 'im', store: automations,
     timezone: controls.profileConfig.automations.timezone, agentTasks: controls.profileConfig.automations.agentTasks,
     cardReply: { replyTo: lastMsg.messageId, ...(mode === 'topic' && threadId ? { replyInThread: true, threadId } : {}) },

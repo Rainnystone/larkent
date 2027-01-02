@@ -260,6 +260,11 @@ export async function runProfileExport(
     if (profile.automations.statusSecret) {
       profile.automations.statusSecret = '[REDACTED]';
     }
+    if (profile.mcp) {
+      for (const binding of Object.values(profile.mcp.servers)) {
+        if (binding.auth !== undefined) binding.auth = '[REDACTED]';
+      }
+    }
   }
   const body = formatRootConfig(exported);
 

@@ -2,11 +2,16 @@ import { newAutomationOperationId } from '../automations/operation-id';
 import { record, TOOL_MAX_BYTES, TOOL_REQUEST_SCHEMA, toolResult, type ToolResult } from './protocol';
 
 const DEFAULT_TOOL_TIMEOUT_MS = 10_000;
+// The hub bounds one MCP call at 60s; leave room to serialize and return its result.
+const MCP_CALL_TIMEOUT_MS = 65_000;
 // Node timers above the signed 32-bit range overflow to a 1ms timeout.
 const MAX_TOOL_TIMEOUT_MS = 2_147_483_647;
 
 /** Local tool calls can be slower on loaded or scanned hosts; tests override this. */
-function toolTimeoutMs(env: NodeJS.ProcessEnv): number {
+function toolTimeoutMs(input: unknown, env: NodeJS.ProcessEnv): number {
+  // MCP calls follow the hub's own call budget instead of an operator-tuned
+  // local-tool override, so a slow upstream result is not discarded at 10s.
+  if (record(input)?.operation === 'mcp.call') return MCP_CALL_TIMEOUT_MS;
   const value = Number(env.LARK_BRIDGE_TOOL_TIMEOUT_MS);
   return Number.isInteger(value) && value > 0 && value <= MAX_TOOL_TIMEOUT_MS ? value : DEFAULT_TOOL_TIMEOUT_MS;
 }
@@ -27,7 +32,7 @@ export async function requestBridgeTool(input: unknown, env: NodeJS.ProcessEnv =
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !== '/tool' || url.username || url.password || url.search || url.hash) {
       return failed('unavailable', 'invalid-run-endpoint');
     }
-    const response = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' }, body: JSON.stringify(input), redirect: 'error', signal: AbortSignal.timeout(toolTimeoutMs(env)) });
+    const response = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' }, body: JSON.stringify(input), redirect: 'error', signal: AbortSignal.timeout(toolTimeoutMs(input, env)) });
     const text = await response.text();
     // The request bound protects untrusted input; legitimate stored task lists can be larger.
     if (!response.ok) return failed('execution-failed', 'invalid-tool-response');

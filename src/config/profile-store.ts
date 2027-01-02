@@ -6,6 +6,7 @@ import { isAgentKind, unknownAgentKindMessage, type AgentKind } from '../agent/r
 import { resolveAppPaths } from './app-paths';
 import {
   normalizeProfileConfig,
+  type McpConfig,
   type ProfileConfig,
   type RootConfig,
 } from './profile-schema';
@@ -78,6 +79,11 @@ export function formatRootConfig(root: RootConfig): string {
   return `${JSON.stringify(serializeRootConfig(root), null, 2)}\n`;
 }
 
+/** On-disk MCP shape: empty `servers` is omitted instead of written as `{}`. */
+type StoredMcpConfig = Omit<McpConfig, 'servers'> & {
+  servers?: McpConfig['servers'];
+};
+
 type StoredProfileConfig = Pick<
   ProfileConfig,
   | 'schemaVersion'
@@ -98,7 +104,9 @@ type StoredProfileConfig = Pick<
   | 'larkCli'
   | 'automations'
   | 'keepAwake'
->;
+> & {
+  mcp?: StoredMcpConfig;
+};
 
 type StoredRootConfig = Omit<RootConfig, 'preferences' | 'profiles'> & {
   preferences: Record<string, never>;
@@ -141,6 +149,22 @@ function serializeProfileConfig(profile: ProfileConfig): StoredProfileConfig {
     larkCli: profile.larkCli,
     automations: profile.automations,
     keepAwake: profile.keepAwake,
+    ...(profile.mcp ? { mcp: serializeMcp(profile.mcp) } : {}),
+  };
+}
+
+function serializeMcp(mcp: McpConfig): StoredMcpConfig {
+  const servers = Object.entries(mcp.servers).sort(([a], [b]) => a.localeCompare(b));
+  return {
+    enabled: mcp.enabled,
+    ...(servers.length
+      ? {
+          servers: Object.fromEntries(servers.map(([id, binding]) => [
+            id,
+            { enabled: binding.enabled, ...(binding.auth !== undefined ? { auth: binding.auth } : {}) },
+          ])),
+        }
+      : {}),
   };
 }
 

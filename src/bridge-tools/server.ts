@@ -6,11 +6,28 @@ import { join } from 'node:path';
 import { callAutomationTool, automationSchema, type AutomationToolContext } from '../automations/tools';
 import type { PluginCatalog } from '../plugins/catalog';
 import { bridgePackageRoot } from '../platform/package-root';
+import { McpCallError, type McpHub } from '../mcp/hub';
 import { record, TOOL_MAX_BYTES, TOOL_OPERATIONS, toolResult, type ToolResult } from './protocol';
+
+export type ToolMcpAccessor = Pick<McpHub, 'listExposedTools' | 'callTool'>;
 
 export interface ToolRunContext extends AutomationToolContext {
   catalog: PluginCatalog;
+  mcp?: ToolMcpAccessor;
   onResult?(result: ToolResult): void;
+}
+
+function mcpCallFailure(error: unknown): ToolResult {
+  if (error instanceof McpCallError) {
+    switch (error.code) {
+      case 'mcp-unavailable': return toolResult('unavailable', 'mcp-unavailable');
+      case 'mcp-server-unavailable': return toolResult('unavailable', 'mcp-server-unavailable');
+      case 'unknown-tool': return toolResult('validation-failed', 'unknown-tool');
+      case 'invalid-params': return toolResult('validation-failed', 'invalid-params');
+      case 'mcp-call-failed': return toolResult('execution-failed', 'mcp-call-failed');
+    }
+  }
+  return toolResult('execution-failed', 'mcp-call-failed');
 }
 export interface ToolRun {
   env: NodeJS.ProcessEnv;
@@ -62,6 +79,7 @@ export async function openToolRun(context: ToolRunContext): Promise<ToolRun> {
   const credential = randomBytes(32).toString('base64url');
   let active = true;
   let closing: Promise<void> | undefined;
+  const activeRequests = new Set<AbortController>();
   const handleRequest = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     response.setHeader('content-type', 'application/json');
     const reply = (result: ToolResult) => { response.end(`${JSON.stringify(result)}\n`); };
@@ -83,9 +101,20 @@ export async function openToolRun(context: ToolRunContext): Promise<ToolRun> {
       let value: unknown;
       try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
       catch { reply(toolResult('validation-failed', 'invalid-json')); return; }
-      const result = await dispatch(value, context);
-      context.onResult?.(result);
-      reply(result);
+      const controller = new AbortController();
+      activeRequests.add(controller);
+      const abortOnClose = (): void => {
+        if (!response.writableEnded) controller.abort();
+      };
+      response.once('close', abortOnClose);
+      try {
+        const result = await dispatch(value, context, controller.signal);
+        context.onResult?.(result);
+        reply(result);
+      } finally {
+        response.off('close', abortOnClose);
+        activeRequests.delete(controller);
+      }
     } catch { reply(toolResult('execution-failed', 'tool-failed')); }
   };
 
@@ -114,6 +143,8 @@ export async function openToolRun(context: ToolRunContext): Promise<ToolRun> {
     env: { LARK_BRIDGE_TOOL_ENDPOINT: `http://127.0.0.1:${port}/tool`, LARK_BRIDGE_TOOL_TOKEN: credential, LARK_BRIDGE_TOOL_ISSUED_AT: String((context.now ?? Date.now)()), LARK_BRIDGE_TOOL_SCOPE: automationOperationScope(context.profile, context.chatId), LARK_BRIDGE_TOOL_CLIENT: client },
     close() {
       active = false;
+      for (const controller of [...activeRequests]) controller.abort();
+      activeRequests.clear();
       closing ??= new Promise<void>((resolve, reject) => {
         bound.closeAllConnections();
         bound.close(error => error ? reject(error) : resolve());
@@ -123,7 +154,7 @@ export async function openToolRun(context: ToolRunContext): Promise<ToolRun> {
   };
 }
 
-async function dispatch(value: unknown, context: ToolRunContext): Promise<ToolResult> {
+async function dispatch(value: unknown, context: ToolRunContext, signal?: AbortSignal): Promise<ToolResult> {
   const request = record(value);
   if (!request || request.version !== 1) return toolResult('validation-failed', 'unsupported-version');
   if (Object.keys(request).some(key => !['version', 'operation', 'params'].includes(key))) return toolResult('validation-failed', 'unknown-field');
@@ -150,6 +181,36 @@ async function dispatch(value: unknown, context: ToolRunContext): Promise<ToolRe
       if (typeof params.skill !== 'string' || !params.skill || ['resource', 'reference'].some(key => params[key] !== undefined && typeof params[key] !== 'string')) return toolResult('validation-failed', 'invalid-params');
       const result = await context.catalog.resolveRead(params.skill, { resource: params.resource as string | undefined, reference: params.reference as string | undefined });
       return toolResult(['content', 'plugin'].includes(result.code) ? 'ok' : 'unavailable', result.code, result.data);
+    }
+    case 'mcp.list': {
+      if (Object.keys(params).length) return toolResult('validation-failed', 'unknown-field');
+      if (!context.mcp) return toolResult('unavailable', 'mcp-unavailable');
+      return toolResult('ok', 'tools', {
+        tools: context.mcp.listExposedTools().map(tool => ({
+          name: tool.name,
+          server: tool.server,
+          ...(tool.description !== undefined ? { description: tool.description } : {}),
+          inputSchema: tool.inputSchema,
+          ...(tool.annotations !== undefined ? { annotations: tool.annotations } : {}),
+        })),
+      });
+    }
+    case 'mcp.call': {
+      if (Object.keys(params).some(key => !['tool', 'arguments'].includes(key))) return toolResult('validation-failed', 'unknown-field');
+      if (typeof params.tool !== 'string' || !params.tool) return toolResult('validation-failed', 'invalid-params');
+      const args = params.arguments === undefined ? {} : record(params.arguments);
+      if (!args) return toolResult('validation-failed', 'invalid-params');
+      if (!context.mcp) return toolResult('unavailable', 'mcp-unavailable');
+      try {
+        const result = await context.mcp.callTool(params.tool, args, signal);
+        return toolResult('ok', 'result', {
+          content: result.content,
+          isError: result.isError,
+          ...(result.structuredContent !== undefined ? { structuredContent: result.structuredContent } : {}),
+        });
+      } catch (error) {
+        return mcpCallFailure(error);
+      }
     }
     default:
       if (!await context.catalog.isAvailable('automation')) return toolResult('unavailable', 'automation-plugin-unavailable');

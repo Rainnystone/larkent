@@ -8,6 +8,7 @@ export interface ContractPlan {
   now: number;
   operationId?: string;
   reference?: string;
+  mcp?: string;
 }
 
 /** Controlled runtime dialects, with actual client and script subprocesses. No model traffic. */
@@ -70,6 +71,13 @@ call('plugins.read', { skill: 'automation:automations' });
 call('automation.schema');
 const listed = call('automation.list');
 call('plugins.list', { profile: 'forged', chatId: 'oc_other', actorId: 'ou_other', runType: 'im' });
+if (plan.mcp) {
+  const listedTools = call('mcp.list');
+  const exposed = listedTools.data.tools.find(tool => tool.server === 'fixture-mcp:echo');
+  if (!exposed) throw new Error('MCP tool was not exposed');
+  const called = call('mcp.call', { tool: exposed.name, arguments: { text: plan.mcp } });
+  report.mcp = { tool: exposed.name, list: listedTools, result: called };
+}
 if (plan.reference) call('plugins.read', { skill: 'compute', reference: plan.reference });
 const correctedPreview = () => {
   const schedule = { kind: 'daily', timezone: 'Asia/Shanghai', times: [{ hour: 9, minute: 0 }], startAt: plan.now };
